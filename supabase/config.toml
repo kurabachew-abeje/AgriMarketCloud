@@ -1,0 +1,9 @@
+# The function authenticates the caller in @supabase/server. This supports
+# signed-in user JWTs with the project's publishable API key.
+[functions.chapa-payments]
+verify_jwt = false
+
+# The function validates the caller JWT using @supabase/server and then checks
+# for an active ADMIN profile before using the server-side Auth Admin API.
+[functions.admin-users]
+verify_jwt = false

@@ -1,0 +1,85 @@
+# Android Studio
+.idea/
+*.iml
+*.ipr
+*.iws
+
+# Gradle and Kotlin build state
+.gradle/
+**/.gradle/
+build/
+**/build/
+.kotlin/
+**/.kotlin/
+.cxx/
+**/.cxx/
+.externalNativeBuild/
+**/.externalNativeBuild/
+
+# Android build artifacts and local captures
+*.apk
+*.aab
+*.ap_
+*.dex
+captures/
+
+# Machine-local Android configuration
+local.properties
+
+# Firebase app configuration contains project-specific client keys.
+# It is not a server credential, but keep the generated project file local.
+app/google-services.json
+
+# Local backend configuration (keep config.example.php as the template).
+backend/config.php
+**/config.local.php
+
+# Supabase CLI local state and secret environment files
+supabase/.temp/
+supabase/.branches/
+**/.env
+**/.env.*
+!**/.env.example
+**/.firebase/
+
+# Credentials and signing material
+**/secrets.properties
+**/secret.properties
+**/keystore.properties
+**/signing.properties
+**/*secret*.properties
+**/*credentials*.properties
+**/*secret*.json
+**/*credentials*.json
+**/credentials.json
+**/*service-account*.json
+**/*serviceaccount*.json
+**/.aws/credentials
+**/.ssh/
+**/.npmrc
+**/.netrc
+**/.pypirc
+**/id_rsa
+**/id_rsa.*
+**/id_ed25519
+**/id_ed25519.*
+**/id_ecdsa
+**/id_ecdsa.*
+**/id_dsa
+**/id_dsa.*
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+*.p8
+*.asc
+*.mobileprovision
+
+# Runtime uploads, logs, and crash dumps
+backend/uploads/products/*
+*.log
+*.hprof
+.DS_Store
+Thumbs.db
