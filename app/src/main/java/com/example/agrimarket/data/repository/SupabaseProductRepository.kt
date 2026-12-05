@@ -41,7 +41,7 @@ class SupabaseProductRepository {
 
             val dtos = supabaseClient
                 .from("products")
-                .select(Columns.raw("*, categories(name), profiles:seller_id(display_name)")) {
+                .select(Columns.raw("*, categories(name)")) {
                     filter {
                         eq("status", "published")
                         if (!catId.isNullOrBlank()) {
@@ -55,7 +55,8 @@ class SupabaseProductRepository {
                 }
                 .decodeList<ProductDto>()
 
-            return dtos.map { it.toDomainProduct() }
+            val sellerNames = fetchPublicProfileNames(dtos.map { it.sellerId })
+            return dtos.map { it.toDomainProduct(sellerNameOverride = sellerNames[it.sellerId].orEmpty()) }
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (e: Exception) {
@@ -105,14 +106,17 @@ class SupabaseProductRepository {
         try {
             val dtos = supabaseClient
                 .from("products")
-                .select(Columns.raw("*, categories(name), profiles:seller_id(display_name)")) {
+                .select(Columns.raw("*, categories(name)")) {
                     filter {
                         eq("id", id.trim())
                     }
                 }
                 .decodeList<ProductDto>()
 
-            return dtos.firstOrNull()?.toDomainProduct()
+            val sellerNames = fetchPublicProfileNames(dtos.map { it.sellerId })
+            return dtos.firstOrNull()?.let {
+                it.toDomainProduct(sellerNameOverride = sellerNames[it.sellerId].orEmpty())
+            }
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (e: Exception) {

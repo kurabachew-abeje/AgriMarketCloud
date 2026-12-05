@@ -25,9 +25,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val _uiState = MutableStateFlow(ChatUiState())
     val uiState: StateFlow<ChatUiState> = _uiState.asStateFlow()
     private var activeConversationId: String? = null
+    private var isAdminReadOnly = false
 
     fun openProduct(productId: String) {
         if (_uiState.value.isLoading) return
+        isAdminReadOnly = false
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)
             try {
@@ -43,13 +45,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun openConversation(conversationId: String) {
+    fun openConversation(conversationId: String, isAdmin: Boolean = false) {
         if (activeConversationId == conversationId) return
         activeConversationId = conversationId
+        isAdminReadOnly = isAdmin
         viewModelScope.launch {
             _uiState.value = ChatUiState(isLoading = true)
             try {
-                val conversation = repository.conversations().firstOrNull { it.id == conversationId }
+                val conversation = repository.conversations(includeAdminConversations = isAdmin).firstOrNull { it.id == conversationId }
                 _uiState.value = _uiState.value.copy(conversation = conversation)
                 refreshMessages()
             } catch (error: Exception) {
@@ -76,7 +79,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 messages = merged.distinctBy { it.id },
                 error = null
             )
-            repository.markMessagesRead(id)
+            if (!isAdminReadOnly) repository.markMessagesRead(id)
         } catch (error: Exception) {
             _uiState.value = _uiState.value.copy(error = error.apiMessage("Messages could not refresh. Check your connection."))
         }

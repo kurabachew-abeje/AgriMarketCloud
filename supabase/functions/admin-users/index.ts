@@ -26,8 +26,8 @@ function asRecord(value: unknown): JsonRecord {
     : {};
 }
 
-function userIdFromContext(ctx: { userClaims?: JsonRecord }): string {
-  const id = ctx.userClaims?.sub;
+function userIdFromContext(ctx: { userClaims?: unknown }): string {
+  const id = asRecord(ctx.userClaims).sub;
   if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)) {
     throw new ApiError(401, "Sign in to continue.");
   }

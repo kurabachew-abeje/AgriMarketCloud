@@ -136,6 +136,31 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun signInWithGoogle(idToken: String, rawNonce: String) {
+        if (_uiState.value.isLoading) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, message = null, isError = false)
+            try {
+                val user = supabaseAuthRepo.signInWithGoogle(idToken, rawNonce)
+                runCatching {
+                    AppContainer.communicationRepository.registerToken(FirebaseTokenProvider.currentToken())
+                }
+                _uiState.value = user.toUiState().copy(
+                    message = getApplication<Application>().getString(R.string.auth_signed_in)
+                )
+            } catch (exception: Exception) {
+                if (exception is kotlinx.coroutines.CancellationException) throw exception
+                _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    isAuthenticated = false,
+                    isProfileVerified = false,
+                    message = exception.apiMessage(getApplication<Application>().getString(R.string.auth_google_error)),
+                    isError = true
+                )
+            }
+        }
+    }
+
     fun signOut() {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, message = null, isError = false)

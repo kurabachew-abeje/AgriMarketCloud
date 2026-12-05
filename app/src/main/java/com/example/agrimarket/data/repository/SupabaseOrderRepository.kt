@@ -1,80 +1,80 @@
 package com.example.agrimarket.data.repository
 
-import com.example.agrimarket.data.CartItem
 import com.example.agrimarket.data.remote.MarketplaceOrder
-import com.example.agrimarket.data.remote.supabase.ChapaPaymentDto
-import com.example.agrimarket.data.remote.supabase.ChapaRefundDto
-import com.example.agrimarket.data.remote.supabase.CheckoutPaymentRowDto
+import com.example.agrimarket.data.remote.supabase.FarmerOrderRequestDto
+import com.example.agrimarket.data.remote.supabase.FarmerOrderRequestItem
+import com.example.agrimarket.data.remote.supabase.FarmerOrderRequestStatusDto
 import com.example.agrimarket.data.remote.supabase.OrderDto
 import com.example.agrimarket.data.remote.supabase.supabaseClient
 import io.github.jan.supabase.auth.auth
-import io.github.jan.supabase.functions.functions
 import io.github.jan.supabase.postgrest.from
+import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.query.Columns
 import io.github.jan.supabase.postgrest.query.Order
-import io.ktor.client.call.body
 import kotlinx.coroutines.CancellationException
-import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.util.Locale
 
-/** Supabase order queries and authenticated Chapa payment Edge Function calls. */
+/** Supabase order queries and server-controlled farmer order requests. */
 class SupabaseOrderRepository {
 
-    suspend fun startCheckoutPayment(items: List<CartItem>, requestId: String): ChapaPaymentDto {
+    suspend fun createFarmerOrderRequest(
+        items: List<FarmerOrderRequestItem>,
+        requestId: String
+    ): FarmerOrderRequestDto {
         check(items.isNotEmpty()) { "Cart items cannot be empty." }
-        check(requestId.isNotBlank()) { "Checkout request ID is required." }
-        return invokePaymentAction("start_checkout") {
-            put("requestId", requestId)
-            put("items", buildJsonArray {
-                items.forEach { item ->
-                    add(buildJsonObject {
-                        put("product_id", item.product.id.trim())
-                        put("quantity", item.quantity)
-                    })
-                }
-            })
-        }
+        check(requestId.isNotBlank()) { "Order request ID is required." }
+        return supabaseClient.postgrest.rpc(
+            function = "create_farmer_order_request",
+            parameters = buildJsonObject {
+                put("p_request_id", requestId)
+                put("p_items", buildJsonArray {
+                    items.forEach { item ->
+                        add(buildJsonObject {
+                            put("product_id", item.productId.trim())
+                            put("quantity", item.quantity)
+                        })
+                    }
+                })
+            }
+        ).decodeSingle<FarmerOrderRequestDto>()
     }
 
-    suspend fun resumeCheckout(paymentId: String): ChapaPaymentDto =
-        invokePaymentAction("resume_checkout") { put("paymentId", paymentId) }
+    suspend fun resolveFarmerOrderRequest(orderId: String, action: String) {
+        check(orderId.isNotBlank()) { "Order ID is required." }
+        check(action in setOf("accept", "decline", "complete", "cancel")) { "Invalid order action." }
+        supabaseClient.postgrest.rpc(
+            function = "resolve_farmer_order_request",
+            parameters = buildJsonObject {
+                put("p_order_id", orderId.trim())
+                put("p_action", action)
+            }
+        )
+        // The database action is authoritative. The RPC returns a scalar, which
+        // is not needed by the UI and must not turn a committed write into a
+        // client-side decoding failure.
+    }
 
-    suspend fun verifyPayment(paymentId: String): ChapaPaymentDto =
-        invokePaymentAction("verify_payment") { put("paymentId", paymentId) }
+    suspend fun getFarmerOrderRequestStatus(requestId: String): FarmerOrderRequestStatusDto {
+        check(requestId.isNotBlank()) { "Request ID is required." }
+        return supabaseClient.postgrest.rpc(
+            function = "get_farmer_order_request_status",
+            parameters = buildJsonObject { put("p_request_id", requestId.trim()) }
+        ).decodeSingle()
+    }
 
-    suspend fun cancelPayment(paymentId: String): ChapaPaymentDto =
-        invokePaymentAction("cancel_payment") { put("paymentId", paymentId) }
-
-    suspend fun rejectOrderWithRefund(orderId: String): ChapaRefundDto =
-        invokePaymentAction("reject_order") { put("orderId", orderId) }
-
-    suspend fun cancelOrderWithRefund(orderId: String): ChapaRefundDto =
-        invokePaymentAction("cancel_order") { put("orderId", orderId) }
-
-    suspend fun verifyRefund(orderId: String): ChapaRefundDto =
-        invokePaymentAction("verify_refund") { put("orderId", orderId) }
-
-    suspend fun getOpenCheckoutPayment(): CheckoutPaymentRowDto? {
-        val userId = supabaseClient.auth.currentUserOrNull()?.id ?: return null
-        return try {
-            supabaseClient
-                .from("checkout_payments")
-                .select(Columns.raw("id,request_id,status,amount_minor,checkout_url,expires_at")) {
-                    filter {
-                        eq("buyer_id", userId)
-                        isIn("status", listOf("initializing", "pending"))
-                    }
-                    order("created_at", Order.DESCENDING)
-                    limit(1)
-                }
-                .decodeList<CheckoutPaymentRowDto>()
-                .firstOrNull()
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        }
+    suspend fun resolveDemoOrder(orderId: String, action: String) {
+        check(orderId.isNotBlank()) { "Order ID is required." }
+        check(action in setOf("accept", "complete", "cancel", "reject")) { "Invalid order action." }
+        supabaseClient.postgrest.rpc(
+            function = "resolve_demo_order",
+            parameters = buildJsonObject {
+                put("p_order_id", orderId.trim())
+                put("p_action", action)
+            }
+        )
     }
 
     suspend fun getBuyerOrders(): List<MarketplaceOrder> {
@@ -110,13 +110,25 @@ class SupabaseOrderRepository {
     }
 
     suspend fun getAdminOrders(): List<MarketplaceOrder> = try {
-        supabaseClient
+        val records = supabaseClient
             .from("orders")
             .select(orderColumns) {
                 order("created_at", Order.DESCENDING)
             }
             .decodeList<OrderDto>()
-            .map { it.toDomainMarketplaceOrder() }
+        val profileNames = try {
+            fetchPublicProfileNames(records.flatMap { listOf(it.buyerId, it.farmerId) })
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Exception) {
+            emptyMap()
+        }
+        records.map { record ->
+            record.toDomainMarketplaceOrder().copy(
+                buyerName = profileNames[record.buyerId].orEmpty(),
+                farmerName = profileNames[record.farmerId].orEmpty()
+            )
+        }
     } catch (cancellation: CancellationException) {
         throw cancellation
     }
@@ -147,23 +159,9 @@ class SupabaseOrderRepository {
         }
     }
 
-    private suspend inline fun <reified T> invokePaymentAction(
-        action: String,
-        crossinline fields: JsonObjectBuilder.() -> Unit
-    ): T {
-        val response = supabaseClient.functions.invoke(
-            function = "chapa-payments",
-            body = buildJsonObject {
-                put("action", action)
-                fields()
-            }
-        )
-        return response.body()
-    }
-
     private companion object {
-        val orderColumns = Columns.raw(
-            "*, order_items(*), checkout_payments(id,status,checkout_url)"
-        )
+        // Keep legacy orders readable on deployments that have not applied the
+        // checkout migration. Payment fields in OrderDto have safe defaults.
+        val orderColumns = Columns.raw("*, order_items(*)")
     }
 }

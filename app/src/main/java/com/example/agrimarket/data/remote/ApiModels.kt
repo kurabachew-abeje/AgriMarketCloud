@@ -48,12 +48,12 @@ data class ProductRequest(
     val imageUrl: String = "",
     val status: String = "draft"
 )
-data class OrderItemRequest(val productId: String, val quantity: Double)
 data class OrderItem(
     val productId: String,
     val productName: String,
     val quantity: Double,
-    val priceETB: Double
+    val priceETB: Double,
+    val subtotalETB: Double = quantity * priceETB
 )
 data class MarketplaceOrder(
     val id: String,
@@ -66,37 +66,12 @@ data class MarketplaceOrder(
     val paymentStatus: String = "",
     val checkoutUrl: String = "",
     val refundStatus: String = "",
-    val items: List<OrderItem> = emptyList()
+    val items: List<OrderItem> = emptyList(),
+    val updatedAt: String = "",
+    val buyerName: String = "",
+    val farmerName: String = ""
 )
 data class OrderStatusRequest(val status: String)
-data class PaymentCheckoutRequest(
-    val items: List<OrderItemRequest>,
-    val requestId: String = ""
-)
-data class PaymentPayload(
-    val paymentId: String = "",
-    val checkoutUrl: String = "",
-    val status: String = "",
-    val orderId: String = ""
-)
-data class CheckoutRequest(
-    val items: List<OrderItemRequest>,
-    val requestId: String = ""
-)
-data class CheckoutResponse(
-    val paymentId: String,
-    val checkoutUrl: String,
-    val status: String
-)
-data class PaymentStatusResponse(
-    val paymentId: String,
-    val status: String,
-    val orderId: String = ""
-)
-data class RefundStatusResponse(
-    val orderId: String,
-    val status: String
-)
 
 data class AppNotification(
     val id: String,
@@ -135,6 +110,30 @@ data class ChatMessage(
 )
 data class SendMessageRequest(val body: String)
 
+data class SupportConversation(
+    val id: String,
+    val openedBy: String,
+    val openedByName: String,
+    val openedByRole: String,
+    val subject: String,
+    val status: String,
+    val lastMessage: String,
+    val unreadCount: Int,
+    val updatedAt: String
+)
+
+data class SupportMessage(
+    val id: String,
+    val conversationId: String,
+    val senderId: String,
+    val senderName: String,
+    val senderRole: String,
+    val body: String,
+    val createdAt: String,
+    val readAt: String?,
+    val isMine: Boolean
+)
+
 data class AdvisoryArticle(
     val id: String,
     val title: String,
@@ -169,7 +168,13 @@ data class UserUpdateRequest(
     val displayName: String? = null
 )
 data class CategoryCount(val category: String, val count: Int)
-data class TopProduct(val productId: String, val productName: String, val quantity: Double)
+data class TopProduct(
+    val productId: String,
+    val productName: String,
+    val quantity: Double,
+    val unit: String = "",
+    val farmerName: String = ""
+)
 data class DashboardSummary(
     val totalUsers: Int,
     val totalProducts: Int,
@@ -177,7 +182,21 @@ data class DashboardSummary(
     val pendingOrders: Int,
     val productsByCategory: List<CategoryCount> = emptyList(),
     val ordersByCategory: List<CategoryCount> = emptyList(),
-    val topProducts: List<TopProduct> = emptyList()
+    val topProducts: List<TopProduct> = emptyList(),
+    val buyerAccounts: Int = 0,
+    val farmerAccounts: Int = 0,
+    val adminAccounts: Int = 0,
+    val inactiveAccounts: Int = 0,
+    val totalListings: Int = 0,
+    val draftListings: Int = 0,
+    val outOfStockListings: Int = 0,
+    val acceptedOrders: Int = 0,
+    val completedOrders: Int = 0,
+    val closedOrders: Int = 0,
+    val verifiedPaidOrders: Int = 0,
+    val pendingPayments: Int = 0,
+    val legacyUnverifiedOrders: Int = 0,
+    val verifiedPaidValueETB: Double = 0.0
 )
 
 fun ApiEnvelope<*>.requireSuccess(): Unit {

@@ -16,6 +16,7 @@ data class CommunicationListState(
     val isLoading: Boolean = false,
     val error: String? = null,
     val conversations: List<ChatConversation> = emptyList(),
+    val hasUnreadMessages: Boolean = false,
     val notifications: List<AppNotification> = emptyList()
 )
 
@@ -24,8 +25,22 @@ class CommunicationViewModel(application: Application) : AndroidViewModel(applic
     private val _state = MutableStateFlow(CommunicationListState())
     val state: StateFlow<CommunicationListState> = _state.asStateFlow()
 
-    fun loadConversations() = load {
-        _state.value = _state.value.copy(conversations = repository.conversations())
+    fun loadConversations(includeAdminConversations: Boolean = false) = load {
+        val conversations = repository.conversations(includeAdminConversations)
+        _state.value = _state.value.copy(
+            conversations = conversations,
+            hasUnreadMessages = conversations.any { it.unreadCount > 0 }
+        )
+    }
+
+    suspend fun refreshUnreadCount() {
+        try {
+            _state.value = _state.value.copy(hasUnreadMessages = repository.hasUnreadMessages())
+        } catch (cancellation: kotlinx.coroutines.CancellationException) {
+            throw cancellation
+        } catch (_: Exception) {
+            // Keep the last known badge state when a background refresh has a network error.
+        }
     }
 
     fun loadNotifications() = load {

@@ -77,7 +77,7 @@ class SupabaseCartRepository {
 
             val dtos = supabaseClient
                 .from("cart_items")
-                .select(Columns.raw("*, products(*, categories(name), profiles:seller_id(display_name))")) {
+                .select(Columns.raw("*, products(*, categories(name))")) {
                     filter {
                         eq("cart_id", cartId)
                     }
@@ -85,7 +85,11 @@ class SupabaseCartRepository {
                 }
                 .decodeList<CartItemDto>()
 
-            return dtos.mapNotNull { it.toDomainCartItem() }
+            val sellerNames = fetchPublicProfileNames(dtos.mapNotNull { it.products?.sellerId })
+            return dtos.mapNotNull { dto ->
+                val sellerId = dto.products?.sellerId.orEmpty()
+                dto.toDomainCartItem(sellerNames[sellerId].orEmpty())
+            }
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (e: Exception) {

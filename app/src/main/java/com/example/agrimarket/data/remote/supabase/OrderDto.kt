@@ -22,7 +22,8 @@ data class OrderItemDto(
         productId = productId,
         productName = productName,
         quantity = quantity,
-        priceETB = unitPriceEtb
+        priceETB = unitPriceEtb,
+        subtotalETB = subtotalEtb
     )
 }
 
@@ -42,7 +43,6 @@ data class OrderDto(
     @SerialName("checkout_payment_id") val checkoutPaymentId: String? = null,
     @SerialName("payment_status") val paymentStatus: String = "legacy_unverified",
     @SerialName("refund_status") val refundStatus: String = "",
-    @SerialName("checkout_payments") val checkoutPayment: CheckoutPaymentEmbedDto? = null,
     @SerialName("order_items") val orderItems: List<OrderItemDto> = emptyList()
 ) {
     fun toDomainMarketplaceOrder(): MarketplaceOrder = MarketplaceOrder(
@@ -51,10 +51,11 @@ data class OrderDto(
         farmerId = farmerId,
         status = status,
         totalETB = totalEtb,
-        createdAt = createdAt?.take(10).orEmpty(),
-        paymentId = checkoutPayment?.id ?: checkoutPaymentId.orEmpty(),
+        createdAt = createdAt.orEmpty(),
+        updatedAt = updatedAt.orEmpty(),
+        paymentId = "",
         paymentStatus = paymentStatus,
-        checkoutUrl = checkoutPayment?.checkoutUrl.orEmpty(),
+        checkoutUrl = "",
         refundStatus = refundStatus,
         items = orderItems.map { it.toDomainOrderItem() }
     )

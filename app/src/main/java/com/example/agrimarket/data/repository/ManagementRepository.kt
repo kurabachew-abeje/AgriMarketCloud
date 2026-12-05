@@ -9,9 +9,6 @@ import com.example.agrimarket.data.remote.CreateUserRequest
 import com.example.agrimarket.data.remote.DashboardSummary
 import com.example.agrimarket.data.remote.MarketplaceOrder
 import com.example.agrimarket.data.remote.OrderStatusRequest
-import com.example.agrimarket.data.remote.OrderItemRequest
-import com.example.agrimarket.data.remote.PaymentCheckoutRequest
-import com.example.agrimarket.data.remote.PaymentPayload
 import com.example.agrimarket.data.remote.UserAccount
 import com.example.agrimarket.data.remote.UserUpdateRequest
 import com.example.agrimarket.data.remote.requireData
@@ -25,12 +22,6 @@ class ManagementRepository(private val api: ApiService) {
     suspend fun deleteCategory(id: String) = api.deleteCategory(id).requireSuccess()
 
     suspend fun orders(): List<MarketplaceOrder> = api.orders().requireData()
-    suspend fun createCheckout(items: List<OrderItemRequest>, requestId: String): PaymentPayload =
-        api.createCheckout(PaymentCheckoutRequest(items, requestId)).requireData()
-    suspend fun verifyPayment(paymentId: String): PaymentPayload =
-        api.verifyPayment(paymentId).requireData()
-    suspend fun verifyRefund(orderId: String): MarketplaceOrder =
-        api.verifyRefund(orderId).requireData()
     suspend fun updateOrder(id: String, status: String) =
         api.updateOrder(id, OrderStatusRequest(status)).requireData()
 

@@ -47,6 +47,7 @@ data class ProductDto(
         sellerId = sellerId,
         sellerName = sellerNameOverride ?: profiles?.displayName.orEmpty(),
         status = status,
-        categoryId = categoryId
+        categoryId = categoryId,
+        createdAt = createdAt.orEmpty()
     )
 }

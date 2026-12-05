@@ -80,15 +80,6 @@ interface ApiService {
     @GET("api/orders")
     suspend fun orders(): ApiEnvelope<List<MarketplaceOrder>>
 
-    @POST("api/payments/checkout")
-    suspend fun createCheckout(@Body request: PaymentCheckoutRequest): ApiEnvelope<PaymentPayload>
-
-    @POST("api/payments/{id}/verify")
-    suspend fun verifyPayment(@Path("id") id: String): ApiEnvelope<PaymentPayload>
-
-    @POST("api/orders/{id}/refund/verify")
-    suspend fun verifyRefund(@Path("id") orderId: String): ApiEnvelope<MarketplaceOrder>
-
     @POST("api/notifications/token")
     suspend fun registerNotificationToken(@Body request: PushTokenRequest): ApiEnvelope<Boolean>
 

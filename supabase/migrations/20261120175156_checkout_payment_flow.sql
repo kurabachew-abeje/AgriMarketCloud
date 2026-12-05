@@ -59,12 +59,31 @@ CREATE TABLE IF NOT EXISTS public.checkout_refunds (
 CREATE INDEX IF NOT EXISTS idx_checkout_refunds_payment
     ON public.checkout_refunds (checkout_payment_id);
 
+-- Persist only provider event metadata and a digest of the raw payload. This
+-- provides delivery deduplication without retaining customer data in webhook
+-- logs or exposing provider payloads to Android clients.
+CREATE TABLE IF NOT EXISTS public.chapa_webhook_events (
+    event_hash TEXT PRIMARY KEY CHECK (event_hash ~ '^[0-9a-f]{64}$'),
+    webhook_type TEXT NOT NULL CHECK (webhook_type IN ('payment', 'refund')),
+    event_name TEXT NOT NULL,
+    merchant_reference TEXT NOT NULL,
+    provider_reference TEXT NOT NULL DEFAULT '',
+    provider_status TEXT NOT NULL DEFAULT '',
+    received_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_chapa_webhook_events_received
+    ON public.chapa_webhook_events (received_at DESC);
+
 ALTER TABLE public.checkout_payments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.checkout_refunds ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.chapa_webhook_events ENABLE ROW LEVEL SECURITY;
 
 REVOKE ALL ON TABLE public.checkout_payments FROM PUBLIC, anon, authenticated;
 GRANT SELECT ON TABLE public.checkout_payments TO authenticated;
 REVOKE ALL ON TABLE public.checkout_refunds FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE public.chapa_webhook_events FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT ON TABLE public.chapa_webhook_events TO service_role;
 
 DROP POLICY IF EXISTS "checkout_payments_buyer_read" ON public.checkout_payments;
 CREATE POLICY "checkout_payments_buyer_read"
@@ -262,7 +281,7 @@ USING (
         OR (
             farmer_id = auth.uid()
             AND public.get_my_role() = 'FARMER'
-            AND payment_status = 'success'
+                    AND payment_status IN ('success', 'legacy_unverified')
         )
         OR public.get_my_role() = 'ADMIN'
     )
@@ -284,7 +303,7 @@ USING (
                OR (
                    o.farmer_id = auth.uid()
                    AND public.get_my_role() = 'FARMER'
-                   AND o.payment_status = 'success'
+                   AND o.payment_status IN ('success', 'legacy_unverified')
                )
                OR public.get_my_role() = 'ADMIN'
            )
@@ -724,6 +743,9 @@ BEGIN
     IF NOT FOUND THEN
         RAISE EXCEPTION 'The verified payment for this order was not found.';
     END IF;
+    IF v_payment.provider_reference IS NULL THEN
+        RAISE EXCEPTION 'The provider payment reference is missing. Contact support before refunding.';
+    END IF;
 
     SELECT * INTO v_refund
       FROM public.checkout_refunds
@@ -737,7 +759,7 @@ BEGIN
             RETURN jsonb_build_object(
                 'orderId', v_order.id,
                 'orderAction', v_refund.order_action,
-                'paymentReference', v_payment.merchant_reference,
+                'paymentReference', v_payment.provider_reference,
                 'refundReference', v_refund.merchant_reference,
                 'providerReference', v_refund.provider_reference,
                 'amountMinor', v_refund.amount_minor,
@@ -748,7 +770,7 @@ BEGIN
             RETURN jsonb_build_object(
                 'orderId', v_order.id,
                 'orderAction', v_refund.order_action,
-                'paymentReference', v_payment.merchant_reference,
+                'paymentReference', v_payment.provider_reference,
                 'refundReference', v_refund.merchant_reference,
                 'providerReference', v_refund.provider_reference,
                 'amountMinor', v_refund.amount_minor,
@@ -783,7 +805,7 @@ BEGIN
     RETURN jsonb_build_object(
         'orderId', v_order.id,
         'orderAction', v_refund.order_action,
-        'paymentReference', v_payment.merchant_reference,
+        'paymentReference', v_payment.provider_reference,
         'refundReference', v_refund.merchant_reference,
         'providerReference', v_refund.provider_reference,
         'amountMinor', v_refund.amount_minor,
@@ -804,7 +826,7 @@ AS $function$
     SELECT jsonb_build_object(
         'orderId', o.id,
         'orderAction', r.order_action,
-        'paymentReference', cp.merchant_reference,
+        'paymentReference', cp.provider_reference,
         'refundReference', r.merchant_reference,
         'providerReference', r.provider_reference,
         'amountMinor', r.amount_minor,

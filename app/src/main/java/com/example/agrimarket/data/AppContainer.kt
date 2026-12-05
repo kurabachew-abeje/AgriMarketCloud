@@ -11,6 +11,8 @@ import com.example.agrimarket.data.repository.SupabaseCategoryRepository
 import com.example.agrimarket.data.repository.SupabaseOrderRepository
 import com.example.agrimarket.data.repository.SupabaseProductRepository
 import com.example.agrimarket.data.repository.SupabaseCommunicationRepository
+import com.example.agrimarket.data.repository.SupabaseSupportRepository
+import com.example.agrimarket.data.repository.SupabaseFarmerPaymentRepository
 import com.example.agrimarket.data.weather.WeatherApiFactory
 import com.example.agrimarket.data.weather.WeatherRepository
 
@@ -33,6 +35,10 @@ object AppContainer {
         private set
     lateinit var communicationRepository: SupabaseCommunicationRepository
         private set
+    lateinit var supportRepository: SupabaseSupportRepository
+        private set
+    lateinit var farmerPaymentRepository: SupabaseFarmerPaymentRepository
+        private set
     lateinit var weatherRepository: WeatherRepository
         private set
     lateinit var weatherLocationStore: WeatherLocationStore
@@ -50,6 +56,8 @@ object AppContainer {
         supabaseCartRepository = SupabaseCartRepository()
         supabaseOrderRepository = SupabaseOrderRepository()
         communicationRepository = SupabaseCommunicationRepository()
+        supportRepository = SupabaseSupportRepository()
+        farmerPaymentRepository = SupabaseFarmerPaymentRepository()
         weatherLocationStore = WeatherLocationStore(context.applicationContext)
         weatherRepository = WeatherApiFactory.createRepository()
     }

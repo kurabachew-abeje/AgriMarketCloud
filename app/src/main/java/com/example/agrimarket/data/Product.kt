@@ -12,5 +12,6 @@ data class Product(
     val sellerId: String = "",
     val sellerName: String = "",
     val status: String = "draft",
-    val categoryId: String = ""
+    val categoryId: String = "",
+    val createdAt: String = ""
 )

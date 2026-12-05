@@ -92,22 +92,29 @@ private data class FcmTokenTouch(@SerialName("updated_at") val updatedAt: String
 /** Direct Supabase implementation of the participant-scoped messaging and notification APIs. */
 class SupabaseCommunicationRepository {
 
-    suspend fun conversations(): List<ChatConversation> {
+    suspend fun conversations(includeAdminConversations: Boolean = false): List<ChatConversation> {
         val userId = currentUserId()
-        val buyerConversations = supabaseClient.from("conversations")
-            .select(Columns.raw("id, product_id, buyer_id, farmer_id, last_message_at")) {
-                filter { eq("buyer_id", userId) }
-                order("last_message_at", Order.DESCENDING)
-            }
-            .decodeList<ConversationRecord>()
-        val farmerConversations = supabaseClient.from("conversations")
-            .select(Columns.raw("id, product_id, buyer_id, farmer_id, last_message_at")) {
-                filter { eq("farmer_id", userId) }
-                order("last_message_at", Order.DESCENDING)
-            }
-            .decodeList<ConversationRecord>()
-
-        val records = (buyerConversations + farmerConversations).distinctBy { it.id }
+        val records = if (includeAdminConversations) {
+            supabaseClient.from("conversations")
+                .select(Columns.raw("id, product_id, buyer_id, farmer_id, last_message_at")) {
+                    order("last_message_at", Order.DESCENDING)
+                }
+                .decodeList<ConversationRecord>()
+        } else {
+            val buyerConversations = supabaseClient.from("conversations")
+                .select(Columns.raw("id, product_id, buyer_id, farmer_id, last_message_at")) {
+                    filter { eq("buyer_id", userId) }
+                    order("last_message_at", Order.DESCENDING)
+                }
+                .decodeList<ConversationRecord>()
+            val farmerConversations = supabaseClient.from("conversations")
+                .select(Columns.raw("id, product_id, buyer_id, farmer_id, last_message_at")) {
+                    filter { eq("farmer_id", userId) }
+                    order("last_message_at", Order.DESCENDING)
+                }
+                .decodeList<ConversationRecord>()
+            (buyerConversations + farmerConversations).distinctBy { it.id }
+        }
         if (records.isEmpty()) return emptyList()
 
         val productIds = records.map { it.productId }.distinct()
@@ -117,7 +124,11 @@ class SupabaseCommunicationRepository {
             }
             .decodeList<ProductNameRecord>()
             .associate { it.id to it.name }
-        val otherUserIds = records.map { if (it.buyerId == userId) it.farmerId else it.buyerId }.distinct()
+        val otherUserIds = if (includeAdminConversations) {
+            records.flatMap { listOf(it.buyerId, it.farmerId) }.distinct()
+        } else {
+            records.map { if (it.buyerId == userId) it.farmerId else it.buyerId }.distinct()
+        }
         val publicNames = supabaseClient.from("public_profiles")
             .select(Columns.raw("id, display_name")) {
                 filter { isIn("id", otherUserIds) }
@@ -139,6 +150,11 @@ class SupabaseCommunicationRepository {
 
         return records.map { conversation ->
             val otherUserId = if (conversation.buyerId == userId) conversation.farmerId else conversation.buyerId
+            val otherUserName = if (includeAdminConversations) {
+                "Buyer: ${publicNames[conversation.buyerId].orEmpty().ifBlank { "Marketplace member" }} · Farmer: ${publicNames[conversation.farmerId].orEmpty().ifBlank { "Marketplace member" }}"
+            } else {
+                publicNames[otherUserId].orEmpty()
+            }
             val latestMessage = supabaseClient.from("messages")
                 .select(Columns.raw("body, created_at")) {
                     filter { eq("conversation_id", conversation.id) }
@@ -152,7 +168,7 @@ class SupabaseCommunicationRepository {
                 productId = conversation.productId,
                 productName = productNames[conversation.productId].orEmpty(),
                 otherUserId = otherUserId,
-                otherUserName = publicNames[otherUserId].orEmpty(),
+                otherUserName = otherUserName,
                 lastMessage = latestMessage?.body.orEmpty(),
                 unreadCount = unreadCounts[conversation.id] ?: 0,
                 lastMessageAt = latestMessage?.createdAt ?: conversation.lastMessageAt
@@ -248,6 +264,20 @@ class SupabaseCommunicationRepository {
                 filter("read_at", FilterOperator.IS, null)
             }
         }
+    }
+
+    suspend fun hasUnreadMessages(): Boolean {
+        val userId = currentUserId()
+        return supabaseClient.from("messages")
+            .select(Columns.raw("id")) {
+                filter {
+                    neq("sender_id", userId)
+                    filter("read_at", FilterOperator.IS, null)
+                }
+                limit(1)
+            }
+            .decodeList<UnreadMessageIdRecord>()
+            .isNotEmpty()
     }
 
     suspend fun notifications(): List<AppNotification> {
@@ -391,3 +421,6 @@ private data class MessagePreviewRecord(val body: String, @SerialName("created_a
 
 @Serializable
 private data class UnreadMessageRecord(@SerialName("conversation_id") val conversationId: String)
+
+@Serializable
+private data class UnreadMessageIdRecord(val id: String)

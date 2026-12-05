@@ -21,6 +21,7 @@ import com.example.agrimarket.data.remote.supabase.validateProductInput
 import com.example.agrimarket.data.repository.ProfileResult
 import com.example.agrimarket.R
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -33,6 +34,8 @@ data class ManagementUiState(
     val isSaving: Boolean = false,
     val message: String? = null,
     val isError: Boolean = false,
+    val farmerDataError: String? = null,
+    val ordersError: String? = null,
     val products: List<Product> = emptyList(),
     val categories: List<Category> = emptyList(),
     val orders: List<MarketplaceOrder> = emptyList(),
@@ -50,23 +53,81 @@ class ManagementViewModel(application: Application) : AndroidViewModel(applicati
     private val supabaseOrders = AppContainer.supabaseOrderRepository
     private val _uiState = MutableStateFlow(ManagementUiState())
     val uiState: StateFlow<ManagementUiState> = _uiState.asStateFlow()
+    private var ordersLoadJob: Job? = null
 
-    fun loadFarmerTools() = load {
-        val productList = supabaseProducts.getMyProducts()
-        val categoryList = supabaseCategories.getCategories()
-        val orderList = runCatching { supabaseOrders.getFarmerOrders() }.getOrDefault(emptyList())
-        _uiState.value = _uiState.value.copy(products = productList, orders = orderList, categories = categoryList)
+    fun loadFarmerTools() = viewModelScope.launch {
+        _uiState.value = _uiState.value.copy(isLoading = true, message = null, isError = false, farmerDataError = null)
+        try {
+            val productList = supabaseProducts.getMyProducts()
+            val categoryList = supabaseCategories.getCategories()
+            _uiState.value = _uiState.value.copy(products = productList, categories = categoryList, farmerDataError = null)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (exception: Exception) {
+            val message = exception.apiMessage(getApplication<Application>().getString(R.string.management_request_error))
+            _uiState.value = _uiState.value.copy(message = message, isError = true, farmerDataError = message)
+        } finally {
+            _uiState.value = _uiState.value.copy(isLoading = false)
+        }
     }
 
-    fun loadOrders() = load {
-        val profileResult = supabaseAuthRepo.fetchAuthenticatedProfile()
-        val role = (profileResult as? ProfileResult.Success)?.user?.role?.lowercase(Locale.ROOT)
-        val orderList = when (role) {
-            "farmer" -> supabaseOrders.getFarmerOrders()
-            "admin" -> supabaseOrders.getAdminOrders()
-            else -> supabaseOrders.getBuyerOrders()
+    fun loadFarmerDashboard() = viewModelScope.launch {
+        _uiState.value = _uiState.value.copy(
+            isLoading = true,
+            message = null,
+            isError = false,
+            farmerDataError = null,
+            ordersError = null
+        )
+        try {
+            val productList = supabaseProducts.getMyProducts()
+            val categoryList = supabaseCategories.getCategories()
+            _uiState.value = _uiState.value.copy(products = productList, categories = categoryList)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (exception: Exception) {
+            val message = exception.apiMessage(getApplication<Application>().getString(R.string.management_request_error))
+            _uiState.value = _uiState.value.copy(message = message, isError = true, farmerDataError = message)
         }
-        _uiState.value = _uiState.value.copy(orders = orderList)
+        try {
+            val orderList = supabaseOrders.getFarmerOrders()
+            _uiState.value = _uiState.value.copy(orders = orderList, ordersError = null)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (exception: Exception) {
+            val message = exception.apiMessage(getApplication<Application>().getString(R.string.management_request_error))
+            _uiState.value = _uiState.value.copy(message = message, isError = true, ordersError = message)
+        } finally {
+            _uiState.value = _uiState.value.copy(isLoading = false)
+        }
+    }
+
+    fun loadOrders() {
+        ordersLoadJob?.cancel()
+        ordersLoadJob = viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, message = null, isError = false, ordersError = null)
+            try {
+                val profileResult = supabaseAuthRepo.fetchAuthenticatedProfile()
+                val role = (profileResult as? ProfileResult.Success)?.user?.role?.lowercase(Locale.ROOT)
+                val orderList = when (role) {
+                    "farmer" -> supabaseOrders.getFarmerOrders()
+                    "admin" -> supabaseOrders.getAdminOrders()
+                    else -> supabaseOrders.getBuyerOrders()
+                }
+                _uiState.value = _uiState.value.copy(orders = orderList, isLoading = false, ordersError = null)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (exception: Exception) {
+                val message = exception.apiMessage(getApplication<Application>().getString(R.string.management_request_error))
+                _uiState.value = _uiState.value.copy(isLoading = false, message = message, isError = true, ordersError = message)
+            }
+        }
+    }
+
+    fun clearOrdersForAccountChange() {
+        ordersLoadJob?.cancel()
+        ordersLoadJob = null
+        _uiState.value = _uiState.value.copy(orders = emptyList(), ordersError = null)
     }
 
     fun loadAdvisories(search: String = "") = load {
@@ -87,8 +148,10 @@ class ManagementViewModel(application: Application) : AndroidViewModel(applicati
             val loadedOrders = orders.await()
             _uiState.value = _uiState.value.copy(
                 isLoading = false,
-                dashboard = buildDashboard(loadedUsers.size, loadedCategories, loadedProducts, loadedOrders),
+                dashboard = buildDashboard(loadedUsers, loadedCategories, loadedProducts, loadedOrders),
                 categories = loadedCategories,
+                products = loadedProducts,
+                orders = loadedOrders,
                 users = loadedUsers,
                 advisories = advisories.await()
             )
@@ -127,57 +190,110 @@ class ManagementViewModel(application: Application) : AndroidViewModel(applicati
         _uiState.value = _uiState.value.copy(products = supabaseProducts.getMyProducts())
     }
 
-    fun updateOrder(id: String, status: String) = mutate(
-        if (status.equals("rejected", ignoreCase = true)) {
-            "Refund requested. The order will be rejected after Chapa confirms it."
-        } else {
-            getApplication<Application>().getString(R.string.management_order_updated)
+    fun clearMessage() {
+        _uiState.value = _uiState.value.copy(message = null, isError = false)
+    }
+
+    fun updateOrder(id: String, status: String) {
+        val order = _uiState.value.orders.firstOrNull { it.id == id }
+        val action = status.lowercase(Locale.ROOT)
+        val demo = order?.paymentStatus?.equals("simulated", ignoreCase = true) == true
+        val farmerMediated = order?.paymentStatus?.equals("manual_unverified", ignoreCase = true) == true
+        val successMessage = when {
+            action == "accepted" && farmerMediated -> "Order request accepted. Arrange payment and delivery directly with the buyer."
+            action == "completed" && farmerMediated -> "Order marked complete. The app has not verified payment."
+            action == "rejected" && farmerMediated -> "Request declined and reserved stock restored."
+            action == "accepted" && demo -> "Demo order accepted. No payment was taken."
+            action == "completed" && demo -> "Demo order completed. No payment was taken."
+            action == "rejected" && demo -> "Demo order rejected and reserved stock restored."
+            action == "rejected" -> "This historic order cannot be rejected here because its external payment cannot be refunded from the demo app. Contact support."
+            else -> getApplication<Application>().getString(R.string.management_order_updated)
         }
+        mutate(successMessage) {
+            if (farmerMediated) {
+                val rpcAction = when (action) {
+                    "accepted" -> "accept"
+                    "completed" -> "complete"
+                    "rejected" -> "decline"
+                    else -> error("Unsupported farmer order action.")
+                }
+                performOrderStatusChange(id, action) {
+                    supabaseOrders.resolveFarmerOrderRequest(id, rpcAction)
+                }
+            } else if (demo) {
+                check(action in setOf("accepted", "completed", "rejected")) { "Unsupported demo order action." }
+                val rpcAction = when (action) {
+                    "accepted" -> "accept"
+                    "completed" -> "complete"
+                    else -> "reject"
+                }
+                performOrderStatusChange(id, action) {
+                    supabaseOrders.resolveDemoOrder(id, rpcAction)
+                }
+            } else {
+                check(action != "rejected") { successMessage }
+                performOrderStatusChange(id, action) {
+                    supabaseOrders.updateOrderStatus(id, action)
+                    Unit
+                }
+            }
+        }
+    }
+
+    fun cancelOrder(id: String) {
+        val order = _uiState.value.orders.firstOrNull { it.id == id }
+        val farmerMediated = order?.paymentStatus?.equals("manual_unverified", ignoreCase = true) == true
+        mutate(
+            if (farmerMediated) {
+                "Order request cancelled and reserved stock restored. Payment, if any, is settled directly with the farmer."
+            } else if (order?.paymentStatus?.equals("simulated", ignoreCase = true) == true) {
+                "Demo order cancelled and reserved stock restored. No money was charged."
+            } else {
+                "This historic order cannot be cancelled here because its external payment cannot be refunded from the demo app. Contact support."
+            }
+        ) {
+            if (farmerMediated) {
+                performOrderStatusChange(id, "cancelled") {
+                    supabaseOrders.resolveFarmerOrderRequest(id, "cancel")
+                }
+                return@mutate
+            }
+            check(order?.paymentStatus?.equals("simulated", ignoreCase = true) == true) {
+                "This historic order cannot be cancelled here. Contact support before changing it."
+            }
+            performOrderStatusChange(id, "cancelled") {
+                supabaseOrders.resolveDemoOrder(id, "cancel")
+            }
+        }
+    }
+
+    private suspend fun performOrderStatusChange(
+        id: String,
+        expectedStatus: String,
+        action: suspend () -> Unit
     ) {
-        if (status.equals("rejected", ignoreCase = true)) {
-            supabaseOrders.rejectOrderWithRefund(id)
-        } else {
-            supabaseOrders.updateOrderStatus(id, status)
+        try {
+            action()
+        } catch (writeError: Exception) {
+            if (writeError is CancellationException) throw writeError
+            // If the server committed the button action but its response was
+            // lost, confirm through the caller's RLS-protected order listing.
+            val actualStatus = try {
+                loadCurrentOrders().firstOrNull { it.id == id }?.status
+            } catch (readError: Exception) {
+                if (readError is CancellationException) throw readError
+                null
+            }
+            if (!actualStatus.equals(expectedStatus, ignoreCase = true)) throw writeError
         }
-        _uiState.value = _uiState.value.copy(orders = loadCurrentOrders())
+        updateOrderStatusLocally(id, expectedStatus)
     }
 
-    fun cancelOrder(id: String) = mutate(
-        "Cancellation requested. The order will be cancelled after Chapa confirms the refund."
-    ) {
-        supabaseOrders.cancelOrderWithRefund(id)
-        _uiState.value = _uiState.value.copy(orders = loadCurrentOrders())
-    }
-
-    fun verifyPayment(paymentId: String) = load {
-        val payment = supabaseOrders.verifyPayment(paymentId)
-        val statusMessage = when (payment.status) {
-            "success" -> "Payment verified. The farmer can now process this order."
-            "failed", "cancelled", "incomplete" -> "Checkout ended and the reserved items were returned to the cart."
-            else -> "Payment is still being confirmed by Chapa."
-        }
+    private fun updateOrderStatusLocally(id: String, status: String) {
         _uiState.value = _uiState.value.copy(
-            orders = loadCurrentOrders(),
-            message = statusMessage,
-            isError = false
-        )
-    }
-
-    fun verifyRefund(orderId: String) = load {
-        val refund = supabaseOrders.verifyRefund(orderId)
-        val statusMessage = if (refund.status == "success" && refund.orderAction == "cancelled") {
-            "Refund verified. The order was cancelled and inventory restored."
-        } else if (refund.status == "success") {
-            "Refund verified. The order was rejected and inventory restored."
-        } else if (refund.status == "failed") {
-            "Chapa could not complete the refund. The order remains pending for review."
-        } else {
-            "Refund is still being processed by Chapa."
-        }
-        _uiState.value = _uiState.value.copy(
-            orders = loadCurrentOrders(),
-            message = statusMessage,
-            isError = false
+            orders = _uiState.value.orders.map { order ->
+                if (order.id == id) order.copy(status = status) else order
+            }
         )
     }
 
@@ -242,7 +358,7 @@ class ManagementViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private fun buildDashboard(
-        totalUsers: Int,
+        users: List<UserAccount>,
         categories: List<Category>,
         products: List<Product>,
         orders: List<MarketplaceOrder>
@@ -259,7 +375,10 @@ class ManagementViewModel(application: Application) : AndroidViewModel(applicati
             )
         }
         val unitsByProduct = orders.asSequence()
-            .filter { it.status.equals("accepted", ignoreCase = true) || it.status.equals("completed", ignoreCase = true) }
+            .filter {
+                it.paymentStatus.equals("success", ignoreCase = true) &&
+                    (it.status.equals("accepted", ignoreCase = true) || it.status.equals("completed", ignoreCase = true))
+            }
             .flatMap { it.items.asSequence() }
             .groupBy { it.productId }
             .mapValues { (_, items) -> items.sumOf { it.quantity } }
@@ -268,20 +387,41 @@ class ManagementViewModel(application: Application) : AndroidViewModel(applicati
                 TopProduct(
                     productId = product.id,
                     productName = product.name,
-                    quantity = unitsByProduct[product.id] ?: 0.0
+                    quantity = unitsByProduct[product.id] ?: 0.0,
+                    unit = product.unit,
+                    farmerName = product.sellerName
                 )
             }
             .sortedByDescending { it.quantity }
             .take(5)
 
+        val verifiedPaidOrders = orders.filter { it.paymentStatus.equals("success", ignoreCase = true) }
+        val closedStatuses = setOf("rejected", "cancelled", "canceled")
+
         return DashboardSummary(
-            totalUsers = totalUsers,
+            totalUsers = users.size,
             totalProducts = publishedProducts.size,
             totalOrders = orders.size,
             pendingOrders = orders.count { it.status.equals("pending", ignoreCase = true) },
             productsByCategory = productCounts,
             ordersByCategory = ordersPerCategory,
-            topProducts = topProducts
+            topProducts = topProducts,
+            buyerAccounts = users.count { it.role.equals("buyer", ignoreCase = true) },
+            farmerAccounts = users.count { it.role.equals("farmer", ignoreCase = true) },
+            adminAccounts = users.count { it.role.equals("admin", ignoreCase = true) },
+            inactiveAccounts = users.count { !it.isActive },
+            totalListings = products.size,
+            draftListings = products.count { it.status.equals("draft", ignoreCase = true) },
+            outOfStockListings = publishedProducts.count { it.quantity <= 0.0 },
+            acceptedOrders = orders.count { it.status.equals("accepted", ignoreCase = true) },
+            completedOrders = orders.count { it.status.equals("completed", ignoreCase = true) },
+            closedOrders = orders.count { order -> order.status.lowercase(Locale.ROOT) in closedStatuses },
+            verifiedPaidOrders = verifiedPaidOrders.size,
+            pendingPayments = orders.count { it.paymentStatus.equals("pending", ignoreCase = true) || it.paymentStatus.equals("initializing", ignoreCase = true) },
+            legacyUnverifiedOrders = orders.count { it.paymentStatus.equals("legacy_unverified", ignoreCase = true) },
+            verifiedPaidValueETB = verifiedPaidOrders
+                .filterNot { it.refundStatus.equals("success", ignoreCase = true) }
+                .sumOf { it.totalETB }
         )
     }
 

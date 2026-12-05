@@ -22,6 +22,7 @@ val apiBaseUrl = if (apiBaseUrlValue.endsWith("/")) apiBaseUrlValue else "$apiBa
 
 val supabaseUrlValue = localProperties.getProperty("supabase.url", "").trim()
 val supabasePublishableKeyValue = localProperties.getProperty("supabase.publishableKey", "").trim()
+val googleWebClientIdValue = localProperties.getProperty("google.webClientId", "").trim()
 
 android {
     namespace = "com.example.agrimarket"
@@ -38,6 +39,7 @@ android {
         buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
         buildConfigField("String", "SUPABASE_URL", "\"$supabaseUrlValue\"")
         buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", "\"$supabasePublishableKeyValue\"")
+        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientIdValue\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -85,6 +87,9 @@ dependencies {
     implementation(libs.androidx.compose.material.icons.extended)
     implementation(libs.coil.compose)
     implementation(libs.firebase.messaging)
+    implementation(libs.androidx.credentials)
+    implementation(libs.androidx.credentials.play.services.auth)
+    implementation(libs.googleid)
 
     // Supabase Kotlin SDK
     implementation(platform(libs.supabase.bom))
@@ -97,6 +102,7 @@ dependencies {
 
     testImplementation(libs.junit)
 
+    androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)

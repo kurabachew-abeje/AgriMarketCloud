@@ -34,7 +34,10 @@ import androidx.compose.material.icons.filled.Receipt
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Eco
+import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.foundation.background
@@ -58,9 +61,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -79,6 +87,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.channels.Channel
 import com.example.agrimarket.R
 import com.example.agrimarket.data.Product
 import com.example.agrimarket.ui.screens.AuthScreen
@@ -88,9 +97,13 @@ import com.example.agrimarket.viewmodel.ProductViewModel
 import androidx.compose.foundation.layout.PaddingValues
 import com.example.agrimarket.ui.components.ProductImage
 import com.example.agrimarket.viewmodel.CartViewModel
-import com.example.agrimarket.ui.screens.CartScreen
+import com.example.agrimarket.ui.screens.FarmerMediatedCartScreen
+import com.example.agrimarket.ui.screens.FarmerPaymentDetailsScreen
 import com.example.agrimarket.ui.screens.AdvisoryFeedScreen
 import com.example.agrimarket.ui.screens.AdminScreen
+import com.example.agrimarket.ui.screens.AdminDashboardScreen
+import com.example.agrimarket.ui.screens.AdminInsightsScreen
+import com.example.agrimarket.ui.screens.AdminSettingsScreen
 import com.example.agrimarket.ui.screens.FarmerToolsScreen
 import com.example.agrimarket.ui.screens.OrdersScreen
 import com.example.agrimarket.ui.screens.WeatherScreen as WeatherDashboardScreen
@@ -103,9 +116,14 @@ import androidx.navigation.NavType
 import androidx.navigation.navArgument
 import com.example.agrimarket.ui.screens.MessagesScreen
 import com.example.agrimarket.ui.screens.ChatScreen
+import com.example.agrimarket.ui.screens.SupportInboxScreen
+import com.example.agrimarket.ui.screens.SupportChatScreen
 import com.example.agrimarket.ui.screens.NotificationsScreen
-import com.example.agrimarket.data.AppContainer
-import com.example.agrimarket.ui.screens.onboarding.OnboardingScreen
+import com.example.agrimarket.ui.screens.BuyerMarketplaceScreen
+import com.example.agrimarket.ui.screens.FarmerDashboardScreen
+import com.example.agrimarket.viewmodel.CommunicationViewModel
+import com.example.agrimarket.viewmodel.ManagementViewModel
+import com.example.agrimarket.viewmodel.SupportViewModel
 
 private data class NavDestination(
     val route: String,
@@ -115,15 +133,30 @@ private data class NavDestination(
 
 private fun destinationsFor(role: String?, isProfileVerified: Boolean): List<NavDestination> = buildList {
     val normalizedRole = if (isProfileVerified) role?.lowercase(Locale.ROOT) else null
-    add(NavDestination("home", R.string.navigation_home, Icons.Default.Home))
-    add(NavDestination("advisory", R.string.navigation_advisory, Icons.AutoMirrored.Filled.Article))
-    add(NavDestination("weather", R.string.navigation_weather, Icons.Default.WbSunny))
+    add(NavDestination("home", if (normalizedRole == "admin") R.string.admin_navigation_overview else R.string.navigation_home, Icons.Default.Home))
     when (normalizedRole) {
-        "admin" -> add(NavDestination("admin", R.string.navigation_admin, Icons.Default.AdminPanelSettings))
-        "farmer" -> add(NavDestination("farmerTools", R.string.navigation_farm, Icons.Default.Build))
+        "buyer" -> {
+            add(NavDestination("cart", R.string.navigation_cart, Icons.Default.ShoppingCart))
+            add(NavDestination("messages", R.string.feature_messages, Icons.Default.ChatBubbleOutline))
+        }
+        "farmer" -> {
+            add(NavDestination("farmerTools", R.string.farmer_navigation_products, Icons.Default.Inventory2))
+            add(NavDestination("messages", R.string.feature_messages, Icons.Default.ChatBubbleOutline))
+            add(NavDestination("advisory", R.string.farmer_navigation_advisor, Icons.AutoMirrored.Filled.Article))
+        }
+        "admin" -> {
+            add(NavDestination("admin", R.string.admin_navigation_tools, Icons.Default.Build))
+            add(NavDestination("messages", R.string.feature_messages, Icons.Default.ChatBubbleOutline))
+            add(NavDestination("adminSettings", R.string.admin_navigation_settings, Icons.Default.Settings))
+        }
+        else -> {
+            add(NavDestination("advisory", R.string.navigation_advisory, Icons.AutoMirrored.Filled.Article))
+            add(NavDestination("weather", R.string.navigation_weather, Icons.Default.WbSunny))
+        }
     }
-    if (normalizedRole == null || normalizedRole == "buyer") add(NavDestination("cart", R.string.navigation_cart, Icons.Default.ShoppingCart))
-    add(NavDestination("profile", R.string.navigation_profile, Icons.Default.Person))
+    if (normalizedRole != "admin") {
+        add(NavDestination("profile", R.string.navigation_profile, Icons.Default.Person))
+    }
 }
 
 @Composable
@@ -132,35 +165,146 @@ fun AgriNavigation() {
     val authViewModel: AuthViewModel = viewModel()
     val authState by authViewModel.uiState.collectAsState()
     val cartViewModel: CartViewModel = viewModel()
-    val isOnboardingCompleted by AppContainer.sessionStore.isOnboardingCompleted.collectAsState(initial = true)
-    val startDestination = if (isOnboardingCompleted) "home" else "onboarding"
+    val communicationViewModel: CommunicationViewModel = viewModel()
+    val communicationState by communicationViewModel.state.collectAsState()
+    val supportViewModel: SupportViewModel = viewModel()
+    val supportState by supportViewModel.state.collectAsState()
+    val managementViewModel: ManagementViewModel = viewModel()
+    val managementState by managementViewModel.uiState.collectAsState()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val snackbarQueue = remember { Channel<String>(Channel.UNLIMITED) }
+    var openFarmerProductEditor by rememberSaveable { mutableStateOf(false) }
     var selectedProduct by remember {
         mutableStateOf<Product?>(null)
     }
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     val destinations = destinationsFor(authState.role, authState.isProfileVerified)
+    val isBuyer = authState.isProfileVerified && authState.role.equals("buyer", ignoreCase = true)
+    val isFarmer = authState.isProfileVerified && authState.role.equals("farmer", ignoreCase = true)
+    val isAdmin = authState.isProfileVerified && authState.role.equals("admin", ignoreCase = true)
+    val baseColorScheme = MaterialTheme.colorScheme
+    val roleColorScheme = when {
+        isBuyer -> baseColorScheme.copy(
+            primary = Color(0xFF256B8A),
+            onPrimary = Color.White,
+            primaryContainer = Color(0xFFDDECF3),
+            onPrimaryContainer = Color(0xFF183448),
+            secondary = Color(0xFFC08A3D),
+            onSecondary = Color.White,
+            secondaryContainer = Color(0xFFF7EBD8),
+            onSecondaryContainer = Color(0xFF4A3516)
+        )
+        isFarmer -> baseColorScheme.copy(
+            primary = Color(0xFF1B7047),
+            onPrimary = Color.White,
+            primaryContainer = Color(0xFFDDEBDD),
+            onPrimaryContainer = Color(0xFF173D29),
+            secondary = Color(0xFFB1CE55),
+            onSecondary = Color(0xFF20330F),
+            secondaryContainer = Color(0xFFEAF2C9),
+            onSecondaryContainer = Color(0xFF33461B)
+        )
+        isAdmin -> baseColorScheme.copy(
+            primary = Color(0xFF3BA7F2),
+            onPrimary = Color.White,
+            primaryContainer = Color(0xFFDFF1FF),
+            onPrimaryContainer = Color(0xFF123C5D),
+            secondary = Color(0xFF287CB9),
+            onSecondary = Color.White,
+            secondaryContainer = Color(0xFFEAF6FF),
+            onSecondaryContainer = Color(0xFF173B56),
+            tertiary = Color(0xFF3C748F),
+            onTertiary = Color.White
+        )
+        else -> baseColorScheme
+    }
 
-    LaunchedEffect(authState.isAuthenticated) {
-        if (!authState.isAuthenticated && currentRoute != null && currentRoute != "onboarding" && currentRoute != "auth" && currentRoute != "home") {
+    LaunchedEffect(snackbarQueue) {
+        for (message in snackbarQueue) {
+            snackbarHostState.showSnackbar(message, duration = SnackbarDuration.Short)
+        }
+    }
+    LaunchedEffect(authState.message) {
+        authState.message?.let { message ->
+            snackbarQueue.trySend(message)
+            authViewModel.clearMessage()
+        }
+    }
+    LaunchedEffect(cartViewModel.message) {
+        cartViewModel.message?.let { message ->
+            snackbarQueue.trySend(message)
+            cartViewModel.clearMessage()
+        }
+    }
+    LaunchedEffect(managementState.message) {
+        managementState.message?.let { message ->
+            snackbarQueue.trySend(message)
+            managementViewModel.clearMessage()
+        }
+    }
+
+    LaunchedEffect(authState.userId, authState.isAuthenticated, authState.isProfileVerified) {
+        supportViewModel.clearForAccountChange()
+        managementViewModel.clearOrdersForAccountChange()
+        if (authState.isAuthenticated && authState.isProfileVerified) {
+            communicationViewModel.refreshUnreadCount()
+            supportViewModel.refreshUnreadCount()
+            while (true) {
+                kotlinx.coroutines.delay(15_000)
+                communicationViewModel.refreshUnreadCount()
+                supportViewModel.refreshUnreadCount()
+            }
+        }
+    }
+
+    LaunchedEffect(currentRoute, authState.userId, isBuyer) {
+        if (currentRoute == "profile" && isBuyer) {
+            managementViewModel.loadOrders()
+        }
+    }
+
+    LaunchedEffect(currentRoute, authState.userId, authState.isAuthenticated, authState.isProfileVerified) {
+        if (currentRoute == "messages" && authState.isAuthenticated && authState.isProfileVerified && !authState.role.equals("admin", ignoreCase = true)) {
+            communicationViewModel.loadConversations(includeAdminConversations = false)
+        }
+    }
+
+    LaunchedEffect(authState.isAuthenticated, authState.isProfileVerified, authState.isLoading, authState.message, currentRoute) {
+        if (!authState.isLoading && (!authState.isAuthenticated || !authState.isProfileVerified) && currentRoute != null && currentRoute != "auth") {
             navController.navigate("auth") {
                 popUpTo(0) { inclusive = true }
+                launchSingleTop = true
+            }
+        } else if (authState.isAuthenticated && authState.isProfileVerified && currentRoute == "auth" && authState.message == null) {
+            navController.navigate("home") {
+                popUpTo("auth") { inclusive = true }
                 launchSingleTop = true
             }
         }
     }
 
+    MaterialTheme(colorScheme = roleColorScheme) {
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = when {
+            isBuyer -> Color(0xFFF3F7FA)
+            isFarmer -> Color(0xFFF2F6EF)
+            isAdmin -> Color(0xFFF2F5FA)
+            else -> MaterialTheme.colorScheme.background
+        },
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         bottomBar = {
-            if (currentRoute != "onboarding" && currentRoute != "auth" && currentRoute != "productDetails" && currentRoute?.startsWith("chat/") != true) {
+            if (authState.isAuthenticated && authState.isProfileVerified && currentRoute != "auth" && currentRoute != "productDetails" && currentRoute != "adminProductDetails" && currentRoute?.startsWith("chat/") != true && currentRoute?.startsWith("supportChat/") != true) {
                 NavigationBar(
                     containerColor = MaterialTheme.colorScheme.surface,
                     tonalElevation = 4.dp
                 ) {
                     destinations.forEach { destination ->
                         NavigationBarItem(
-                            selected = currentRoute == destination.route,
+                            selected = currentRoute == destination.route ||
+                                (isAdmin && currentRoute == "adminInsights" && destination.route == "home") ||
+                                (isAdmin && currentRoute == "adminSettings" && destination.route == "adminSettings") ||
+                                (isAdmin && currentRoute == "orders" && destination.route == "admin"),
                             onClick = {
                                 navController.navigate(destination.route) {
                                     popUpTo(navController.graph.findStartDestination().id) { saveState = true }
@@ -169,10 +313,27 @@ fun AgriNavigation() {
                                 }
                             },
                             icon = {
-                                Icon(
-                                    imageVector = destination.icon,
-                                    contentDescription = stringResource(destination.labelResource)
-                                )
+                                val unreadMessages = destination.route == "messages" &&
+                                    (communicationState.hasUnreadMessages || supportState.hasUnreadMessages)
+                                val cartItemCount = if (destination.route == "cart") cartViewModel.items.size else 0
+                                if (unreadMessages || cartItemCount > 0) {
+                                    BadgedBox(
+                                        badge = {
+                                            Badge(containerColor = Color(0xFFD92D3A)) {
+                                                if (destination.route == "cart") Text(cartItemCount.coerceAtMost(99).toString())
+                                            }
+                                        }
+                                    ) {
+                                        Icon(
+                                            destination.icon,
+                                            contentDescription = when {
+                                                unreadMessages -> "Messages, unread messages"
+                                                destination.route == "cart" -> "Cart, $cartItemCount items"
+                                                else -> stringResource(destination.labelResource)
+                                            }
+                                        )
+                                    }
+                                } else Icon(destination.icon, contentDescription = stringResource(destination.labelResource))
                             },
                             label = {
                                 Text(stringResource(destination.labelResource))
@@ -185,52 +346,120 @@ fun AgriNavigation() {
     ) { innerPadding ->
         NavHost(
             navController = navController,
-            startDestination = startDestination,
+            startDestination = "auth",
             modifier = Modifier.padding(innerPadding)
         ) {
-            composable("onboarding") {
-                OnboardingScreen(
-                    onFinishOnboarding = {
-                        navController.navigate("auth") {
-                            popUpTo("onboarding") { inclusive = true }
-                        }
-                    }
-                )
-            }
             composable("home") {
-                HomeScreen(
-                    onProductClick = { product -> selectedProduct = product; navController.navigate("productDetails") },
-                    onNavigate = { route -> navController.navigate(route) { launchSingleTop = true } }
-                )
+                if (authState.isAuthenticated && authState.isProfileVerified) {
+                    if (authState.role.equals("farmer", ignoreCase = true)) {
+                        FarmerDashboardScreen(
+                            displayName = authState.displayName,
+                            onOpenProducts = { navController.navigate("farmerTools") { launchSingleTop = true } },
+                            onNewProduct = {
+                                openFarmerProductEditor = true
+                                navController.navigate("farmerTools") { launchSingleTop = true }
+                            },
+                            onOpenOrders = { navController.navigate("orders") { launchSingleTop = true } },
+                            onOpenAdvisory = { navController.navigate("advisory") { launchSingleTop = true } },
+                            onOpenWeather = { navController.navigate("weather") { launchSingleTop = true } },
+                            viewModel = managementViewModel
+                        )
+                    } else if (authState.role.equals("admin", ignoreCase = true)) {
+                        AdminDashboardScreen(
+                            displayName = authState.displayName,
+                            onOpenInsights = { navController.navigate("adminInsights") },
+                            onOpenTools = { navController.navigate("admin") { launchSingleTop = true } },
+                            onOpenOrders = { navController.navigate("orders") { launchSingleTop = true } },
+                            viewModel = managementViewModel
+                        )
+                    } else {
+                        BuyerMarketplaceScreen(
+                            displayName = authState.displayName,
+                            onProductClick = { product -> selectedProduct = product; navController.navigate("productDetails") }
+                        )
+                    }
+                } else SignInRequired(onSignIn = { navController.navigate("auth") })
             }
-            composable("advisory") { AdvisoryFeedScreen() }
-            composable("weather") { WeatherScreen() }
+            composable("advisory") {
+                if (authState.isAuthenticated && authState.isProfileVerified) AdvisoryFeedScreen()
+                else SignInRequired(onSignIn = { navController.navigate("auth") })
+            }
+            composable("weather") {
+                if (authState.isAuthenticated && authState.isProfileVerified) WeatherScreen()
+                else SignInRequired(onSignIn = { navController.navigate("auth") })
+            }
             composable("cart") {
-                val normalizedRole = if (authState.isProfileVerified) authState.role?.lowercase(Locale.ROOT) else null
-                val isVerifiedBuyer = authState.isAuthenticated && authState.isProfileVerified && normalizedRole == "buyer"
-                CartScreen(
-                    cartViewModel = cartViewModel,
-                    isBuyer = isVerifiedBuyer,
-                    userRole = if (authState.isProfileVerified) authState.role else null,
-                    onSignInClick = { navController.navigate("auth") }
-                )
+                if (authState.isAuthenticated && authState.isProfileVerified) {
+                    val normalizedRole = authState.role?.lowercase(Locale.ROOT)
+                    FarmerMediatedCartScreen(
+                        cartViewModel = cartViewModel,
+                        isBuyer = normalizedRole == "buyer",
+                        userRole = authState.role,
+                        onSignInClick = { navController.navigate("auth") },
+                        onOpenConversation = { id ->
+                            managementViewModel.loadOrders()
+                            navController.navigate("chat/$id")
+                        }
+                    )
+                } else SignInRequired(onSignIn = { navController.navigate("auth") })
             }
             composable("orders") {
                 val normalizedRole = authState.role?.lowercase(Locale.ROOT)
                 if (authState.isAuthenticated && authState.isProfileVerified && (normalizedRole == "buyer" || normalizedRole == "farmer" || normalizedRole == "admin")) {
-                    OrdersScreen(role = normalizedRole.orEmpty())
+                    OrdersScreen(
+                        role = normalizedRole.orEmpty(),
+                        onBack = { navController.popBackStack() },
+                        onContactSupport = { navController.navigate("supportInbox") { launchSingleTop = true } },
+                        viewModel = managementViewModel
+                    )
+                } else {
+                    SignInRequired(onSignIn = { navController.navigate("auth") })
+                }
+            }
+            composable("farmerPaymentDetails") {
+                if (authState.isAuthenticated && authState.isProfileVerified && authState.role.equals("farmer", ignoreCase = true)) {
+                    FarmerPaymentDetailsScreen(onBack = { navController.popBackStack() })
                 } else {
                     SignInRequired(onSignIn = { navController.navigate("auth") })
                 }
             }
             composable("messages") {
                 if (authState.isAuthenticated && authState.isProfileVerified) {
-                    MessagesScreen(
-                        onOpenConversation = { id -> navController.navigate("chat/$id") }
+                    if (authState.role.equals("admin", ignoreCase = true)) {
+                        SupportInboxScreen(isAdmin = true, onOpenConversation = { id -> navController.navigate("supportChat/$id") }, viewModel = supportViewModel)
+                    } else MessagesScreen(
+                        onOpenConversation = { id -> navController.navigate("chat/$id") },
+                        onContactSupport = { navController.navigate("supportInbox") { launchSingleTop = true } },
+                        viewModel = communicationViewModel
                     )
                 } else {
                     SignInRequired(onSignIn = { navController.navigate("auth") })
                 }
+            }
+            composable("supportInbox") {
+                val normalizedRole = authState.role?.lowercase(Locale.ROOT)
+                if (authState.isAuthenticated && authState.isProfileVerified && normalizedRole in setOf("buyer", "farmer", "admin")) {
+                    SupportInboxScreen(
+                        isAdmin = normalizedRole == "admin",
+                        onOpenConversation = { id -> navController.navigate("supportChat/$id") },
+                        onBack = { navController.popBackStack() },
+                        viewModel = supportViewModel
+                    )
+                } else SignInRequired(onSignIn = { navController.navigate("auth") })
+            }
+            composable(
+                route = "supportChat/{conversationId}",
+                arguments = listOf(navArgument("conversationId") { type = NavType.StringType })
+            ) { entry ->
+                val normalizedRole = authState.role?.lowercase(Locale.ROOT)
+                if (authState.isAuthenticated && authState.isProfileVerified && normalizedRole in setOf("buyer", "farmer", "admin")) {
+                    SupportChatScreen(
+                        conversationId = entry.arguments?.getString("conversationId").orEmpty(),
+                        isAdmin = normalizedRole == "admin",
+                        onBack = { navController.popBackStack() },
+                        viewModel = supportViewModel
+                    )
+                } else SignInRequired(onSignIn = { navController.navigate("auth") })
             }
             composable("notifications") {
                 if (authState.isAuthenticated && authState.isProfileVerified) {
@@ -254,16 +483,25 @@ fun AgriNavigation() {
                 route = "chat/{conversationId}",
                 arguments = listOf(navArgument("conversationId") { type = NavType.StringType })
             ) { entry ->
-                if (authState.isAuthenticated && authState.isProfileVerified) {
-                    ChatScreen(productId = null, conversationId = entry.arguments?.getString("conversationId"), onBack = { navController.popBackStack() })
+                val normalizedRole = authState.role?.lowercase(Locale.ROOT)
+                if (authState.isAuthenticated && authState.isProfileVerified && normalizedRole in setOf("buyer", "farmer")) {
+                    ChatScreen(
+                        productId = null,
+                        conversationId = entry.arguments?.getString("conversationId"),
+                        onBack = { navController.popBackStack() }
+                    )
                 } else {
-                    SignInRequired(onSignIn = { navController.navigate("auth") })
+                    SignInRequired(onSignIn = { navController.navigate("home") })
                 }
             }
             composable("farmerTools") {
                 val normalizedRole = authState.role?.lowercase(Locale.ROOT)
                 if (authState.isAuthenticated && authState.isProfileVerified && (normalizedRole == "farmer" || normalizedRole == "admin")) {
-                    FarmerToolsScreen()
+                    FarmerToolsScreen(
+                        viewModel = managementViewModel,
+                        initiallyCreateProduct = openFarmerProductEditor,
+                        onCreateProductHandled = { openFarmerProductEditor = false }
+                    )
                 } else {
                     SignInRequired(onSignIn = { navController.navigate("auth") })
                 }
@@ -271,28 +509,53 @@ fun AgriNavigation() {
             composable("admin") {
                 val normalizedRole = authState.role?.lowercase(Locale.ROOT)
                 if (authState.isAuthenticated && authState.isProfileVerified && normalizedRole == "admin") {
-                    AdminScreen()
+                    AdminScreen(
+                        onOpenOrders = { navController.navigate("orders") { launchSingleTop = true } },
+                        onOpenProduct = { product ->
+                            selectedProduct = product
+                            navController.navigate("adminProductDetails")
+                        },
+                        viewModel = managementViewModel
+                    )
+                } else {
+                    SignInRequired(onSignIn = { navController.navigate("auth") })
+                }
+            }
+            composable("adminInsights") {
+                if (authState.isAuthenticated && authState.isProfileVerified && authState.role.equals("admin", ignoreCase = true)) {
+                    AdminInsightsScreen(onBack = { navController.popBackStack() }, viewModel = managementViewModel)
+                } else {
+                    SignInRequired(onSignIn = { navController.navigate("auth") })
+                }
+            }
+            composable("adminSettings") {
+                if (authState.isAuthenticated && authState.isProfileVerified && authState.role.equals("admin", ignoreCase = true)) {
+                    AdminSettingsScreen(
+                        authViewModel = authViewModel,
+                        managementViewModel = managementViewModel,
+                        onOpenNotifications = { navController.navigate("notifications") { launchSingleTop = true } }
+                    )
                 } else {
                     SignInRequired(onSignIn = { navController.navigate("auth") })
                 }
             }
             composable("profile") {
-                ProfileScreen(
-                    onNavigate = { route -> navController.navigate(route) { launchSingleTop = true } },
-                    authViewModel = authViewModel
-                )
+                if (authState.isAuthenticated && authState.isProfileVerified) {
+                    ProfileScreen(
+                        onNavigate = { route -> navController.navigate(route) { launchSingleTop = true } },
+                        authViewModel = authViewModel,
+                        pendingOrderCount = managementState.orders.count { order ->
+                            order.status.equals("pending", ignoreCase = true) &&
+                                order.paymentStatus.equals("manual_unverified", ignoreCase = true)
+                        }
+                    )
+                } else SignInRequired(onSignIn = { navController.navigate("auth") })
             }
             composable("auth") {
                 AuthScreen(
-                    onGuestContinue = {
-                        navController.navigate("home") {
-                            popUpTo("auth") { inclusive = true }
-                            launchSingleTop = true
-                        }
-                    },
                     onAuthenticated = {
                         navController.navigate("home") {
-                            popUpTo("auth") { inclusive = true }
+                            popUpTo(0) { inclusive = true }
                             launchSingleTop = true
                         }
                     },
@@ -300,7 +563,7 @@ fun AgriNavigation() {
                 )
             }
             composable("productDetails") {
-                selectedProduct?.let { product ->
+                if (authState.isAuthenticated && authState.isProfileVerified) selectedProduct?.let { product ->
                     val normalizedRole = if (authState.isProfileVerified) authState.role?.lowercase(Locale.ROOT) else null
                     val canMessage = authState.isAuthenticated && authState.isProfileVerified && normalizedRole == "buyer"
                     ProductDetailsScreen(
@@ -311,9 +574,22 @@ fun AgriNavigation() {
                         } else null,
                         cartViewModel = cartViewModel
                     )
-                }
+                } else SignInRequired(onSignIn = { navController.navigate("auth") })
+            }
+            composable("adminProductDetails") {
+                if (authState.isAuthenticated && authState.isProfileVerified && authState.role.equals("admin", ignoreCase = true)) {
+                    selectedProduct?.let { product ->
+                        ProductDetailsScreen(
+                            product = product,
+                            onBack = { selectedProduct = null; navController.popBackStack() },
+                            cartViewModel = cartViewModel,
+                            adminReadOnly = true
+                        )
+                    } ?: AdminScreen(viewModel = managementViewModel)
+                } else SignInRequired(onSignIn = { navController.navigate("auth") })
             }
         }
+    }
     }
 }
 
@@ -398,361 +674,6 @@ private fun SignInRequired(onSignIn: () -> Unit) {
 
 
 @Composable
-private fun HomeScreen(
-    onProductClick: (Product) -> Unit,
-    onNavigate: (String) -> Unit,
-    productViewModel: ProductViewModel = viewModel()
-) {
-    val uiState by productViewModel.uiState.collectAsState()
-    var searchQuery by rememberSaveable { mutableStateOf("") }
-    val allCategoriesLabel = stringResource(R.string.home_all_categories)
-    var selectedCategoryId by rememberSaveable { mutableStateOf("") }
-
-    LaunchedEffect(searchQuery, selectedCategoryId) {
-        productViewModel.loadProducts(searchQuery, selectedCategoryId.takeUnless(String::isBlank))
-    }
-    LaunchedEffect(Unit) { productViewModel.loadCategories() }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xFFF4F5EE))
-    ) {
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 158.dp),
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            // Header: "Fresh listings" / "Marketplace" + User Avatar "BU"
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column {
-                        Text(
-                            text = "Fresh listings",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color(0xFF666666),
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            text = "Marketplace",
-                            style = MaterialTheme.typography.headlineLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF1E1E1E)
-                        )
-                    }
-                    Surface(
-                        shape = CircleShape,
-                        color = Color(0xFF0C3823),
-                        modifier = Modifier.size(44.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = "BU",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Search Bar
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = {
-                        Text("Search produce by name", color = Color(0xFFA0A0A0))
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = null,
-                            tint = Color(0xFF666666)
-                        )
-                    },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { searchQuery = "" }) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = null,
-                                    tint = Color(0xFF666666)
-                                )
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(22.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Color(0xFF1B7A4C),
-                        unfocusedBorderColor = Color(0xFFE0E0E0),
-                        focusedContainerColor = Color.White,
-                        unfocusedContainerColor = Color.White
-                    )
-                )
-            }
-
-            // Category Filter Pills Row
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val isAllSelected = selectedCategoryId.isBlank()
-                    FilterChip(
-                        selected = isAllSelected,
-                        onClick = { selectedCategoryId = "" },
-                        label = {
-                            Text(
-                                text = allCategoriesLabel,
-                                fontSize = 14.sp,
-                                fontWeight = if (isAllSelected) FontWeight.Bold else FontWeight.Medium
-                            )
-                        },
-                        shape = RoundedCornerShape(16.dp),
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = Color(0xFF1B7A4C),
-                            selectedLabelColor = Color.White,
-                            containerColor = Color.White,
-                            labelColor = Color(0xFF333333)
-                        )
-                    )
-                    uiState.categories.forEach { category ->
-                        val isSelected = selectedCategoryId == category.id
-                        FilterChip(
-                            selected = isSelected,
-                            onClick = { selectedCategoryId = category.id },
-                            label = {
-                                Text(
-                                    text = category.name,
-                                    fontSize = 14.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                                )
-                            },
-                            shape = RoundedCornerShape(16.dp),
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = Color(0xFF1B7A4C),
-                                selectedLabelColor = Color.White,
-                                containerColor = Color.White,
-                                labelColor = Color(0xFF333333)
-                            )
-                        )
-                    }
-                }
-            }
-
-            // Subheader: Listings count & Sort: Newest
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "${uiState.products.size} listings",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF666666)
-                    )
-                    Text(
-                        text = "Sort: Newest",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFF666666)
-                    )
-                }
-            }
-
-            if (uiState.isLoading && uiState.products.isEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Row(
-                        modifier = Modifier.padding(vertical = 18.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CircularProgressIndicator(strokeWidth = 2.5.dp, color = Color(0xFF1B7A4C))
-                        Text(stringResource(R.string.home_loading_products), color = Color(0xFF555555))
-                    }
-                }
-            }
-
-            if (uiState.message != null) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (uiState.isError) Color(0xFFFDE8E8) else Color(0xFFE8F5E9)
-                        )
-                    ) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                text = uiState.message!!,
-                                color = if (uiState.isError) Color(0xFFC62828) else Color(0xFF2E7D32),
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-
-                            if (uiState.isError) {
-                                OutlinedButton(
-                                    onClick = {
-                                        productViewModel.loadProducts(searchQuery, selectedCategoryId.takeUnless(String::isBlank))
-                                    },
-                                    enabled = !uiState.isLoading
-                                ) {
-                                    Text(stringResource(R.string.home_retry))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (!uiState.isLoading && uiState.isError.not() && uiState.products.isEmpty() && searchQuery.isNotBlank()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Text(
-                        text = stringResource(R.string.home_no_matches),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color(0xFF666666)
-                    )
-                }
-            }
-
-            if (!uiState.isLoading && !uiState.isError && uiState.products.isEmpty() && searchQuery.isBlank()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Text(stringResource(R.string.home_no_products), color = Color(0xFF666666))
-                }
-            }
-
-            items(
-                items = uiState.products,
-                key = { it.id }
-            ) { product ->
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onProductClick(product) },
-                    shape = RoundedCornerShape(24.dp),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White)
-                ) {
-                    Column {
-                        val pastelColor = getPastelColorForCategory(product.category, product.name)
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(125.dp)
-                                .background(
-                                    color = pastelColor,
-                                    shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (product.imageUrl.isNotBlank()) {
-                                ProductImage(
-                                    imageUrl = product.imageUrl,
-                                    productName = product.name,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = getCircleColorForCategory(product.category, product.name),
-                                    modifier = Modifier.size(56.dp)
-                                ) {}
-                            }
-                        }
-
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = product.name.ifBlank { "Produce Item" },
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF1E1E1E),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = product.sellerName.ifBlank { "Local Farm" },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFF777777),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-
-                            Spacer(Modifier.height(2.dp))
-
-                            Row(
-                                verticalAlignment = Alignment.Bottom,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(
-                                    text = String.format(Locale.getDefault(), "%.2f", product.priceETB),
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF1E1E1E)
-                                )
-                                Text(
-                                    text = "/ ${product.unit}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color(0xFF666666)
-                                )
-                            }
-
-                            Text(
-                                text = "${product.quantity.toInt()} ${product.unit} left",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFF888888)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun getPastelColorForCategory(category: String, name: String): Color {
-    val key = (category + " " + name).lowercase()
-    return when {
-        key.contains("tomato") || key.contains("red") || key.contains("pepper") -> Color(0xFFFDE2D6)
-        key.contains("teff") || key.contains("cereal") || key.contains("wheat") || key.contains("grain") || key.contains("maize") -> Color(0xFFF9E8C9)
-        key.contains("mango") || key.contains("fruit") || key.contains("orange") || key.contains("banana") -> Color(0xFFFDE3B8)
-        key.contains("onion") || key.contains("purple") || key.contains("berry") -> Color(0xFFEBD2E8)
-        key.contains("livestock") || key.contains("meat") || key.contains("animal") -> Color(0xFFE2EAD8)
-        else -> Color(0xFFE0F2E9)
-    }
-}
-
-private fun getCircleColorForCategory(category: String, name: String): Color {
-    val key = (category + " " + name).lowercase()
-    return when {
-        key.contains("tomato") || key.contains("red") || key.contains("pepper") -> Color(0xFFE85A3F)
-        key.contains("teff") || key.contains("cereal") || key.contains("wheat") || key.contains("grain") -> Color(0xFFD99A35)
-        key.contains("mango") || key.contains("fruit") || key.contains("orange") -> Color(0xFFF5B027)
-        key.contains("onion") || key.contains("purple") -> Color(0xFFA55095)
-        key.contains("livestock") || key.contains("meat") -> Color(0xFF5A8050)
-        else -> Color(0xFF1B7A4C)
-    }
-}
-
-
-@Composable
 private fun AdvisoryScreen() {
     Column(
         modifier = Modifier
@@ -797,12 +718,14 @@ private fun WeatherScreen() {
 @Composable
 private fun ProfileScreen(
     onNavigate: (String) -> Unit,
+    pendingOrderCount: Int = 0,
     authViewModel: AuthViewModel = viewModel()
 ) {
     val uiState by authViewModel.uiState.collectAsState()
     val profileUpdatedMessage = stringResource(R.string.auth_profile_updated)
     var editedName by rememberSaveable { mutableStateOf("") }
     var isEditingName by rememberSaveable { mutableStateOf(false) }
+    var showSignOutConfirmation by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { authViewModel.refreshAuthState() }
     LaunchedEffect(uiState.displayName) { editedName = uiState.displayName }
@@ -810,16 +733,14 @@ private fun ProfileScreen(
         if (uiState.message == profileUpdatedMessage && !uiState.isError) isEditingName = false
     }
 
-    if (!uiState.isAuthenticated) {
-        AuthScreen(
-            onGuestContinue = { onNavigate("home") },
-            onAuthenticated = {},
-            authViewModel = authViewModel
-        )
-    } else {
+    if (uiState.isAuthenticated && uiState.isProfileVerified) {
         val displayName = uiState.displayName.ifBlank { stringResource(R.string.profile_no_name) }
         val email = uiState.email ?: stringResource(R.string.profile_email_unavailable)
         val role = uiState.role.orEmpty()
+        val isBuyer = role.equals("buyer", ignoreCase = true)
+        val isFarmer = role.equals("farmer", ignoreCase = true)
+        val profileHeaderColor = if (isBuyer) Color(0xFF183448) else Color(0xFF0C3823)
+        val profileAccentColor = if (isBuyer) Color(0xFF256B8A) else Color(0xFF1B7A4C)
         val roleLabel = when (role.lowercase(Locale.ROOT)) {
             "farmer" -> "Farmer 🌾"
             "admin" -> "Administrator 🛡️"
@@ -830,7 +751,7 @@ private fun ProfileScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFFF4F5EE))
+                .background(if (isBuyer) Color(0xFFF3F7FA) else Color(0xFFF4F5EE))
                 .verticalScroll(rememberScrollState())
         ) {
             // Dark Green Curved Header
@@ -838,7 +759,7 @@ private fun ProfileScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(
-                        color = Color(0xFF0C3823),
+                        color = profileHeaderColor,
                         shape = RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp)
                     )
                     .padding(start = 24.dp, end = 24.dp, top = 40.dp, bottom = 80.dp)
@@ -850,14 +771,14 @@ private fun ProfileScreen(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = Color(0xFFF5B027),
+                            color = if (isBuyer) Color(0xFFDDECF3) else Color(0xFFF5B027),
                             modifier = Modifier.size(38.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Default.Eco,
                                     contentDescription = null,
-                                    tint = Color(0xFF0C3823),
+                                    tint = profileHeaderColor,
                                     modifier = Modifier.size(24.dp)
                                 )
                             }
@@ -880,7 +801,7 @@ private fun ProfileScreen(
                         Text(
                             text = email,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Color(0xFFD0E6D8)
+                            color = if (isBuyer) Color(0xFFD7E8F0) else Color(0xFFD0E6D8)
                         )
                     }
                 }
@@ -910,7 +831,7 @@ private fun ProfileScreen(
                     ) {
                         Surface(
                             shape = CircleShape,
-                            color = Color(0xFFF5B027),
+                                    color = if (isBuyer) Color(0xFFDDECF3) else Color(0xFFF5B027),
                             modifier = Modifier.size(60.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -918,7 +839,7 @@ private fun ProfileScreen(
                                     text = displayName.firstOrNull()?.uppercase() ?: "A",
                                     style = MaterialTheme.typography.headlineMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF0C3823)
+                                        color = profileHeaderColor
                                 )
                             }
                         }
@@ -939,14 +860,14 @@ private fun ProfileScreen(
                             )
                             Surface(
                                 shape = RoundedCornerShape(50),
-                                color = Color(0xFFE8F5E9)
+                                color = if (isBuyer) Color(0xFFDDECF3) else Color(0xFFE8F5E9)
                             ) {
                                 Text(
                                     text = roleLabel,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = Color(0xFF1B7A4C)
+                                    color = profileAccentColor
                                 )
                             }
                         }
@@ -988,7 +909,7 @@ private fun ProfileScreen(
                                 enabled = !uiState.isSavingProfile,
                                 shape = RoundedCornerShape(14.dp),
                                 colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = Color(0xFF1B7A4C),
+                                    focusedBorderColor = profileAccentColor,
                                     unfocusedBorderColor = Color(0xFFE0E0E0),
                                     focusedContainerColor = Color.White,
                                     unfocusedContainerColor = Color.White
@@ -1005,7 +926,7 @@ private fun ProfileScreen(
                                         .height(46.dp),
                                     enabled = !uiState.isSavingProfile && editedName.trim().isNotBlank() && editedName.trim().length <= 50,
                                     shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1B7A4C))
+                                    colors = ButtonDefaults.buttonColors(containerColor = profileAccentColor)
                                 ) {
                                     if (uiState.isSavingProfile) {
                                         CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White)
@@ -1041,41 +962,66 @@ private fun ProfileScreen(
                                     .fillMaxWidth()
                                     .height(44.dp),
                                 shape = RoundedCornerShape(12.dp),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF1B7A4C))
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, profileAccentColor)
                             ) {
-                                Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp), tint = Color(0xFF1B7A4C))
+                                Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp), tint = profileAccentColor)
                                 Spacer(Modifier.width(8.dp))
-                                Text(stringResource(R.string.profile_edit), color = Color(0xFF1B7A4C), fontWeight = FontWeight.SemiBold)
+                                Text(stringResource(R.string.profile_edit), color = profileAccentColor, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
                 }
 
-                uiState.message?.let { message ->
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (uiState.isError) Color(0xFFFDE8E8) else Color(0xFFE8F5E9)
+                if (isBuyer) {
+                    ProfileQuickAction(
+                        title = stringResource(R.string.profile_my_orders),
+                        description = "Review your purchases, payment progress and order updates.",
+                        icon = Icons.Default.Receipt,
+                        badgeCount = pendingOrderCount,
+                        onClick = { onNavigate("orders") }
+                    )
+                } else if (isFarmer) {
+                    Text(
+                        text = "Farm management",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF1E1E1E)
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ProfileQuickAction(
+                            title = "Payment & contact details",
+                            description = "Set the details buyers use to arrange payment with you.",
+                            icon = Icons.Default.AccountBalance,
+                            onClick = { onNavigate("farmerPaymentDetails") }
                         )
-                    ) {
-                        Text(
-                            text = message,
-                            modifier = Modifier.padding(14.dp),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (uiState.isError) Color(0xFFC62828) else Color(0xFF2E7D32)
+                        ProfileQuickAction(
+                            title = stringResource(R.string.farmer_tools_title),
+                            description = "Update your products, photos, prices and stock.",
+                            icon = Icons.Default.Inventory2,
+                            onClick = { onNavigate("farmerTools") }
+                        )
+                        ProfileQuickAction(
+                            title = stringResource(R.string.orders_title),
+                            description = "Review paid orders and update their progress.",
+                            icon = Icons.Default.Receipt,
+                            onClick = { onNavigate("orders") }
+                        )
+                        ProfileQuickAction(
+                            title = stringResource(R.string.feature_notifications),
+                            description = "Order, payment, and message updates.",
+                            icon = Icons.Default.Notifications,
+                            onClick = { onNavigate("notifications") }
                         )
                     }
-                }
+                } else {
+                    Text(
+                        text = "Account shortcuts",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF1E1E1E)
+                    )
 
-                Text(
-                    text = "Marketplace Features",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xFF1E1E1E)
-                )
-
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     when (role) {
                         "admin" -> ProfileQuickAction(
                             title = stringResource(R.string.navigation_admin),
@@ -1083,24 +1029,10 @@ private fun ProfileScreen(
                             icon = Icons.Default.AdminPanelSettings,
                             onClick = { onNavigate("admin") }
                         )
-                        "farmer" -> ProfileQuickAction(
-                            title = stringResource(R.string.navigation_farm),
-                            description = stringResource(R.string.profile_farmer_access),
-                            icon = Icons.Default.Build,
-                            onClick = { onNavigate("farmerTools") }
-                        )
+                        "farmer" -> Unit
                         else -> ProfileQuickAction(
                             title = stringResource(R.string.navigation_orders),
                             description = stringResource(R.string.profile_buyer_access),
-                            icon = Icons.Default.Receipt,
-                            onClick = { onNavigate("orders") }
-                        )
-                    }
-
-                    if (role == "farmer") {
-                        ProfileQuickAction(
-                            title = stringResource(R.string.navigation_orders),
-                            description = stringResource(R.string.profile_farmer_orders_access),
                             icon = Icons.Default.Receipt,
                             onClick = { onNavigate("orders") }
                         )
@@ -1120,19 +1052,22 @@ private fun ProfileScreen(
                         onClick = { onNavigate("messages") }
                     )
 
-                    ProfileQuickAction(
-                        title = stringResource(R.string.feature_notifications),
-                        description = "Order, payment, and message updates",
-                        icon = Icons.Default.Notifications,
-                        onClick = { onNavigate("notifications") }
-                    )
+                        ProfileQuickAction(
+                            title = stringResource(R.string.feature_notifications),
+                            description = "Order, payment, and message updates",
+                            icon = Icons.Default.Notifications,
+                            onClick = { onNavigate("notifications") }
+                        )
+                    }
                 }
 
                 Spacer(Modifier.height(8.dp))
 
                 // Sign Out Button
                 Button(
-                    onClick = { authViewModel.signOut() },
+                    onClick = {
+                        if (isBuyer || isFarmer) showSignOutConfirmation = true else authViewModel.signOut()
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp),
@@ -1159,7 +1094,7 @@ private fun ProfileScreen(
                 }
 
                 // Footer Text
-                Text(
+                if (!isBuyer) Text(
                     text = "Your session stays secure on this device",
                     style = MaterialTheme.typography.bodySmall,
                     color = Color(0xFF777777),
@@ -1170,6 +1105,30 @@ private fun ProfileScreen(
                 )
             }
         }
+        if (showSignOutConfirmation) {
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { showSignOutConfirmation = false },
+                title = { Text("Sign out of SAMA?") },
+                text = {
+                    Text(
+                        if (isFarmer) "Your products and orders will be here when you sign back in."
+                        else "You can sign back in any time to view your orders and messages."
+                    )
+                },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(
+                        onClick = {
+                            showSignOutConfirmation = false
+                            authViewModel.signOut()
+                        }
+                    ) { Text("Sign out", color = Color(0xFFC62828), fontWeight = FontWeight.SemiBold) }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(onClick = { showSignOutConfirmation = false }) { Text("Stay signed in", color = profileAccentColor) }
+                },
+                shape = RoundedCornerShape(24.dp)
+            )
+        }
     }
 }
 
@@ -1178,6 +1137,7 @@ private fun ProfileQuickAction(
     title: String,
     description: String,
     icon: ImageVector,
+    badgeCount: Int = 0,
     onClick: () -> Unit
 ) {
     Card(
@@ -1196,13 +1156,13 @@ private fun ProfileQuickAction(
         ) {
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = Color(0xFFE8F5E9)
+                color = MaterialTheme.colorScheme.primaryContainer
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
                     modifier = Modifier.padding(12.dp),
-                    tint = Color(0xFF1B7A4C)
+                    tint = MaterialTheme.colorScheme.primary
                 )
             }
             Column(
@@ -1213,18 +1173,23 @@ private fun ProfileQuickAction(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF1E1E1E)
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     text = description,
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFF666666)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+            if (badgeCount > 0) {
+                Badge(containerColor = Color(0xFFD92D3A), contentColor = Color.White) {
+                    Text(badgeCount.coerceAtMost(99).toString())
+                }
             }
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 contentDescription = null,
-                tint = Color(0xFF888888)
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }

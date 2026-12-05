@@ -46,20 +46,23 @@ import com.example.agrimarket.R
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.agrimarket.viewmodel.CartViewModel
 
-private val SamaButtonGreen = Color(0xFF1B7A4C)
-private val SamaBgColor = Color(0xFFF4F5EE)
+private val SamaButtonGreen = Color(0xFF256B8A)
+private val SamaBgColor = Color(0xFFF3F7FA)
 
 @Composable
 fun ProductDetailsScreen(
     product: Product,
     onBack: () -> Unit,
     onMessageSeller: (() -> Unit)? = null,
-    cartViewModel: CartViewModel = viewModel()
+    cartViewModel: CartViewModel = viewModel(),
+    adminReadOnly: Boolean = false
 ) {
+    val accentColor = if (adminReadOnly) Color(0xFF3BA7F2) else SamaButtonGreen
+    val pageColor = if (adminReadOnly) Color(0xFFF2F8FC) else SamaBgColor
     Scaffold(
         topBar = {
             Surface(
-                color = SamaBgColor,
+                color = pageColor,
                 shadowElevation = 0.dp
             ) {
                 Row(
@@ -72,12 +75,12 @@ fun ProductDetailsScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(R.string.a11y_go_back),
-                            tint = Color(0xFF1E1E1E)
+                            tint = accentColor
                         )
                     }
 
                     Text(
-                        text = stringResource(R.string.product_details_title),
+                        text = if (adminReadOnly) stringResource(R.string.admin_product_preview) else stringResource(R.string.product_details_title),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFF1E1E1E)
@@ -89,7 +92,7 @@ fun ProductDetailsScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(SamaBgColor)
+                .background(pageColor)
                 .padding(innerPadding)
         ) {
             Column(
@@ -99,6 +102,17 @@ fun ProductDetailsScreen(
                     .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                if (adminReadOnly) {
+                    Surface(shape = RoundedCornerShape(50), color = Color(0xFFDFF1FF)) {
+                        Text(
+                            stringResource(R.string.admin_product_preview_hint),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            color = Color(0xFF123C5D),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
                 // Product Image Card
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -125,12 +139,12 @@ fun ProductDetailsScreen(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = Color(0xFFE8F5E9)
+                        color = if (adminReadOnly) Color(0xFFDFF1FF) else Color(0xFFE8F5E9)
                     ) {
                         Text(
                             text = product.category.ifBlank { stringResource(R.string.product_category_other) },
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                            color = SamaButtonGreen,
+                            color = accentColor,
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -174,7 +188,7 @@ fun ProductDetailsScreen(
                             text = stringResource(R.string.product_price_per_unit, product.priceETB, product.unit),
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold,
-                            color = SamaButtonGreen
+                            color = accentColor
                         )
 
                         HorizontalDivider(color = Color(0xFFEEEEEE))
@@ -206,7 +220,7 @@ fun ProductDetailsScreen(
                                 Text(
                                     text = if (product.quantity > 0.0) stringResource(R.string.product_in_stock) else stringResource(R.string.product_out_of_stock),
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                    color = if (product.quantity > 0.0) SamaButtonGreen else Color(0xFFC62828),
+                                    color = if (product.quantity > 0.0) accentColor else Color(0xFFC62828),
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -245,28 +259,28 @@ fun ProductDetailsScreen(
                 Spacer(modifier = Modifier.height(4.dp))
 
                 // Actions
-                if (onMessageSeller != null) {
+                if (!adminReadOnly && onMessageSeller != null) {
                     OutlinedButton(
                         onClick = onMessageSeller,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(50.dp),
                         shape = RoundedCornerShape(14.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, SamaButtonGreen)
+                        border = androidx.compose.foundation.BorderStroke(1.dp, accentColor)
                     ) {
-                        Icon(Icons.Default.ChatBubbleOutline, contentDescription = null, tint = SamaButtonGreen)
+                        Icon(Icons.Default.ChatBubbleOutline, contentDescription = null, tint = accentColor)
                         Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.product_message_farmer), color = SamaButtonGreen, fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.product_message_farmer), color = accentColor, fontWeight = FontWeight.Bold)
                     }
                 }
 
-                Button(
+                if (!adminReadOnly) Button(
                     onClick = { cartViewModel.addToCart(product) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp),
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = SamaButtonGreen),
+                    colors = ButtonDefaults.buttonColors(containerColor = accentColor),
                     enabled = product.status == "published" && product.quantity > 0.0
                 ) {
                     Icon(Icons.Default.ShoppingCart, contentDescription = null, tint = Color.White)

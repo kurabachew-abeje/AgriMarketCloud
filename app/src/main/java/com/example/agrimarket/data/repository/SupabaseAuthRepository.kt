@@ -7,6 +7,8 @@ import com.example.agrimarket.data.remote.supabase.ProfileDto
 import com.example.agrimarket.data.remote.supabase.supabaseClient
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.auth.providers.builtin.Email
+import io.github.jan.supabase.auth.providers.Google
+import io.github.jan.supabase.auth.providers.builtin.IDToken
 import io.github.jan.supabase.exceptions.RestException
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.query.Order
@@ -114,6 +116,39 @@ class SupabaseAuthRepository(
         }
 
         // 3. Enforce active account policy
+        if (!profile.isActive) {
+            signOut()
+            throw IllegalStateException("Your account has been deactivated. Please contact an administrator.")
+        }
+
+        val user = profile.toSessionUser()
+        sessionStore.saveCachedUser(user)
+        return user
+    }
+
+    suspend fun signInWithGoogle(idToken: String, rawNonce: String): SessionUser {
+        require(idToken.isNotBlank()) { "Google did not provide an identity token." }
+        require(rawNonce.isNotBlank()) { "The Google sign-in request was invalid." }
+
+        supabaseClient.auth.signInWith(IDToken) {
+            provider = Google
+            this.idToken = idToken
+            nonce = rawNonce
+        }
+
+        val userId = supabaseClient.auth.currentUserOrNull()?.id
+            ?: throw IllegalStateException("Google sign-in completed without a Supabase session.")
+        val profile = try {
+            fetchProfile(userId)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            if (isTemporaryFailure(e)) {
+                throw IllegalStateException("Network or server error: Could not verify your profile. Please try again.")
+            }
+            signOut()
+            throw IllegalStateException("Authentication failed: User profile not found.")
+        }
+
         if (!profile.isActive) {
             signOut()
             throw IllegalStateException("Your account has been deactivated. Please contact an administrator.")

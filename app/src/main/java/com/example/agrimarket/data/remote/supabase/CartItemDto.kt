@@ -19,8 +19,8 @@ data class CartItemDto(
     @SerialName("updated_at") val updatedAt: String? = null,
     val products: ProductDto? = null
 ) {
-    fun toDomainCartItem(): CartItem? {
-        val domainProduct = products?.toDomainProduct() ?: return null
+    fun toDomainCartItem(sellerName: String? = null): CartItem? {
+        val domainProduct = products?.toDomainProduct(sellerNameOverride = sellerName) ?: return null
         return CartItem(
             product = domainProduct,
             quantity = quantity
