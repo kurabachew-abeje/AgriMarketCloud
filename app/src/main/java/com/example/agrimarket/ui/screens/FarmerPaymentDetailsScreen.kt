@@ -96,6 +96,14 @@ fun FarmerPaymentDetailsScreen(
         }
 
         if (viewModel.hasSavedDetails && !viewModel.isEditing) {
+            viewModel.message?.takeIf { !viewModel.isError }?.let { message ->
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFE2F2E8))
+                ) {
+                    Text(message, Modifier.padding(horizontal = 16.dp, vertical = 12.dp), color = PaymentFarmerGreen)
+                }
+            }
             SavedPaymentDetailsCard(viewModel)
             OutlinedButton(
                 onClick = viewModel::beginEditing,
@@ -134,7 +142,7 @@ fun FarmerPaymentDetailsScreen(
                 Text(it, color = if (viewModel.isError) MaterialTheme.colorScheme.error else PaymentFarmerGreen)
             }
             Button(
-                onClick = { viewModel.save(onBack) },
+                onClick = viewModel::save,
                 modifier = Modifier.fillMaxWidth().height(54.dp),
                 enabled = !viewModel.isLoading && !viewModel.isSaving,
                 shape = RoundedCornerShape(16.dp),

@@ -94,7 +94,7 @@ class FarmerPaymentDetailsViewModel(application: Application) : AndroidViewModel
         clearMessage()
     }
 
-    fun save(onSaved: () -> Unit) {
+    fun save() {
         if (isSaving) return
         validationMessage()?.let {
             message = it
@@ -133,7 +133,6 @@ class FarmerPaymentDetailsViewModel(application: Application) : AndroidViewModel
                 applyDetails(saved)
                 message = "Payment and contact details saved."
                 isError = false
-                onSaved()
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (error: Exception) {
