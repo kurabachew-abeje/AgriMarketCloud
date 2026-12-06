@@ -75,6 +75,12 @@ private data class NotificationRecord(
 )
 
 @Serializable
+private data class UnreadNotificationRecord(
+    val id: String,
+    @SerialName("notification_type") val notificationType: String
+)
+
+@Serializable
 private data class NotificationReadUpdate(@SerialName("read_at") val readAt: String)
 
 @Serializable
@@ -302,12 +308,38 @@ class SupabaseCommunicationRepository {
             }
     }
 
+    suspend fun unreadNotificationCounts(): Pair<Int, Int> {
+        val userId = currentUserId()
+        val unread = supabaseClient.from("notifications")
+            .select(Columns.raw("id, notification_type")) {
+                filter {
+                    eq("user_id", userId)
+                    filter("read_at", FilterOperator.IS, null)
+                }
+                order("created_at", Order.DESCENDING)
+                limit(1000)
+            }
+            .decodeList<UnreadNotificationRecord>()
+        return unread.size to unread.count { it.notificationType.equals("order", ignoreCase = true) }
+    }
+
     suspend fun markRead(id: String) {
         val userId = currentUserId()
         supabaseClient.from("notifications").update(NotificationReadUpdate(Instant.now().toString())) {
             filter {
                 eq("id", id)
                 eq("user_id", userId)
+                filter("read_at", FilterOperator.IS, null)
+            }
+        }
+    }
+
+    suspend fun markOrderNotificationsRead() {
+        val userId = currentUserId()
+        supabaseClient.from("notifications").update(NotificationReadUpdate(Instant.now().toString())) {
+            filter {
+                eq("user_id", userId)
+                eq("notification_type", "order")
                 filter("read_at", FilterOperator.IS, null)
             }
         }

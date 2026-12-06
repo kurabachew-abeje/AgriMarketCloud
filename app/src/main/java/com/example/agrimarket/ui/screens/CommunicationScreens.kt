@@ -240,7 +240,10 @@ fun ChatScreen(
 }
 
 @Composable
-fun NotificationsScreen(viewModel: CommunicationViewModel = viewModel()) {
+fun NotificationsScreen(
+    onBack: () -> Unit = {},
+    viewModel: CommunicationViewModel = viewModel()
+) {
     val state by viewModel.state.collectAsState()
     val context = LocalContext.current
     var permissionGranted by remember {
@@ -258,7 +261,19 @@ fun NotificationsScreen(viewModel: CommunicationViewModel = viewModel()) {
             Modifier.fillMaxSize().padding(padding).padding(horizontal = 18.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(stringResource(R.string.feature_notifications), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(stringResource(R.string.feature_notifications), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    Text("Your latest account and order updates", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
             if (!permissionGranted) {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
                     Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {

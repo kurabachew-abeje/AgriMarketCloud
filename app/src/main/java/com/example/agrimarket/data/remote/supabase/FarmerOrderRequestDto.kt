@@ -29,7 +29,11 @@ data class FarmerPaymentDetailsDto(
     @SerialName("contact_phone") val contactPhone: String = "",
     @SerialName("telebirr_number") val telebirrNumber: String = "",
     @SerialName("cbe_account_name") val cbeAccountName: String = "",
-    @SerialName("cbe_account_number") val cbeAccountNumber: String = ""
+    @SerialName("cbe_account_number") val cbeAccountNumber: String = "",
+    @SerialName("address_country") val addressCountry: String = "Ethiopia",
+    @SerialName("address_region") val addressRegion: String = "",
+    @SerialName("address_zone") val addressZone: String = "",
+    @SerialName("address_city") val addressCity: String = ""
 )
 
 @Serializable
@@ -40,5 +44,9 @@ data class FarmerCartContactDto(
     @SerialName("contact_phone") val contactPhone: String = "",
     @SerialName("telebirr_number") val telebirrNumber: String = "",
     @SerialName("cbe_account_name") val cbeAccountName: String = "",
-    @SerialName("cbe_account_number") val cbeAccountNumber: String = ""
+    @SerialName("cbe_account_number") val cbeAccountNumber: String = "",
+    @SerialName("address_country") val addressCountry: String = "Ethiopia",
+    @SerialName("address_region") val addressRegion: String = "",
+    @SerialName("address_zone") val addressZone: String = "",
+    @SerialName("address_city") val addressCity: String = ""
 )

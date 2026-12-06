@@ -7,8 +7,10 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.agrimarket.data.AppContainer
+import com.example.agrimarket.data.location.EthiopianAdministrativeAreas
 import com.example.agrimarket.data.remote.apiMessage
 import com.example.agrimarket.data.remote.supabase.FarmerPaymentDetailsDto
+import io.github.jan.supabase.exceptions.RestException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -22,6 +24,18 @@ class FarmerPaymentDetailsViewModel(application: Application) : AndroidViewModel
     var cbeAccountName by mutableStateOf("")
         private set
     var cbeAccountNumber by mutableStateOf("")
+        private set
+    var addressCountry by mutableStateOf(EthiopianAdministrativeAreas.country)
+        private set
+    var addressRegion by mutableStateOf("")
+        private set
+    var addressZone by mutableStateOf("")
+        private set
+    var addressCity by mutableStateOf("")
+        private set
+    var hasSavedDetails by mutableStateOf(false)
+        private set
+    var isEditing by mutableStateOf(false)
         private set
     var isLoading by mutableStateOf(false)
         private set
@@ -37,46 +51,76 @@ class FarmerPaymentDetailsViewModel(application: Application) : AndroidViewModel
         viewModelScope.launch {
             isLoading = true
             message = null
+            isError = false
             try {
-                val details = repository.getMyDetails()
-                contactPhone = details.contactPhone
-                telebirrNumber = details.telebirrNumber
-                cbeAccountName = details.cbeAccountName
-                cbeAccountNumber = details.cbeAccountNumber
+                applyDetails(repository.getMyDetails())
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (error: Exception) {
-                message = error.apiMessage("Could not load your payment details.")
-                isError = true
+                if (isMissingSavedDetails(error)) {
+                    applyDetails(FarmerPaymentDetailsDto())
+                } else {
+                    // Keep the form available: a farmer can still enter details and retry saving.
+                    message = error.apiMessage("Could not refresh saved details. Enter your details and try again.")
+                    isError = true
+                }
             } finally {
                 isLoading = false
             }
         }
     }
 
-    fun updateContactPhone(value: String) { contactPhone = value.take(40) }
-    fun updateTelebirr(value: String) { telebirrNumber = value.take(40) }
-    fun updateCbeAccountName(value: String) { cbeAccountName = value.take(100) }
-    fun updateCbeAccountNumber(value: String) { cbeAccountNumber = value.take(80) }
+    fun beginEditing() {
+        isEditing = true
+        clearMessage()
+    }
 
-    fun save() {
+    fun updateContactPhone(value: String) { contactPhone = value.take(40); clearMessage() }
+    fun updateTelebirr(value: String) { telebirrNumber = value.take(40); clearMessage() }
+    fun updateCbeAccountName(value: String) { cbeAccountName = value.take(100); clearMessage() }
+    fun updateCbeAccountNumber(value: String) { cbeAccountNumber = value.take(80); clearMessage() }
+    fun updateAddressCity(value: String) { addressCity = value.take(120); clearMessage() }
+
+    fun selectAddressRegion(value: String) {
+        if (value !in EthiopianAdministrativeAreas.regions) return
+        if (addressRegion != value) addressZone = ""
+        addressRegion = value
+        clearMessage()
+    }
+
+    fun selectAddressZone(value: String) {
+        if (value !in EthiopianAdministrativeAreas.zonesByRegion[addressRegion].orEmpty()) return
+        addressZone = value
+        clearMessage()
+    }
+
+    fun save(onSaved: () -> Unit) {
         if (isSaving) return
+        validationMessage()?.let {
+            message = it
+            isError = true
+            return
+        }
         viewModelScope.launch {
             isSaving = true
             message = null
+            isError = false
             try {
                 val requested = FarmerPaymentDetailsDto(
                     contactPhone = contactPhone.trim(),
                     telebirrNumber = telebirrNumber.trim(),
                     cbeAccountName = cbeAccountName.trim(),
-                    cbeAccountNumber = cbeAccountNumber.trim()
+                    cbeAccountNumber = cbeAccountNumber.trim(),
+                    addressCountry = EthiopianAdministrativeAreas.country,
+                    addressRegion = addressRegion.trim(),
+                    addressZone = addressZone.trim(),
+                    addressCity = addressCity.trim()
                 )
                 val saved = try {
                     repository.saveMyDetails(requested)
                 } catch (writeError: Exception) {
                     if (writeError is CancellationException) throw writeError
-                    // A write can commit while its HTTP response is lost. Read
-                    // back the owner's row before showing a false save failure.
+                    // A request can commit even when its response is lost. Read back before reporting failure.
                     val persisted = try {
                         repository.getMyDetails()
                     } catch (readError: Exception) {
@@ -86,20 +130,60 @@ class FarmerPaymentDetailsViewModel(application: Application) : AndroidViewModel
                     if (persisted != requested) throw writeError
                     persisted
                 }
-                contactPhone = saved.contactPhone
-                telebirrNumber = saved.telebirrNumber
-                cbeAccountName = saved.cbeAccountName
-                cbeAccountNumber = saved.cbeAccountNumber
+                applyDetails(saved)
                 message = "Payment and contact details saved."
                 isError = false
+                onSaved()
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (error: Exception) {
-                message = error.apiMessage("Could not save your payment details.")
+                message = error.apiMessage("Could not save your details. Check the required fields and try again.")
                 isError = true
             } finally {
                 isSaving = false
             }
         }
+    }
+
+    private fun validationMessage(): String? {
+        if (contactPhone.isBlank()) return "Enter your phone number."
+        if (telebirrNumber.isBlank()) return "Enter your Telebirr number."
+        if (cbeAccountName.isBlank()) return "Enter the CBE account holder name."
+        if (cbeAccountNumber.isBlank()) return "Enter the CBE account number."
+        if (addressRegion !in EthiopianAdministrativeAreas.regions) return "Choose your region."
+        if (addressZone !in EthiopianAdministrativeAreas.zonesByRegion[addressRegion].orEmpty()) return "Choose a zone in your region."
+        if (addressCity.isBlank()) return "Enter your city."
+        return null
+    }
+
+    private fun applyDetails(details: FarmerPaymentDetailsDto) {
+        contactPhone = details.contactPhone
+        telebirrNumber = details.telebirrNumber
+        cbeAccountName = details.cbeAccountName
+        cbeAccountNumber = details.cbeAccountNumber
+        addressCountry = EthiopianAdministrativeAreas.country
+        addressRegion = details.addressRegion
+        addressZone = details.addressZone
+        addressCity = details.addressCity
+        hasSavedDetails = listOf(
+            contactPhone, telebirrNumber, cbeAccountName, cbeAccountNumber,
+            addressRegion, addressZone, addressCity
+        ).any(String::isNotBlank)
+        isEditing = !hasSavedDetails
+        message = null
+        isError = false
+    }
+
+    private fun isMissingSavedDetails(error: Exception): Boolean {
+        val details = sequenceOf(error.message, (error as? RestException)?.description)
+            .filterNotNull()
+            .joinToString(" ")
+            .lowercase()
+        return "pgrst116" in details || "no rows returned" in details || "0 rows" in details
+    }
+
+    private fun clearMessage() {
+        message = null
+        isError = false
     }
 }

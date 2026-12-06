@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.Cloud
@@ -64,7 +65,7 @@ import java.util.Locale
 import java.util.TimeZone
 
 @Composable
-fun WeatherScreen(viewModel: WeatherViewModel = viewModel()) {
+fun WeatherScreen(onBack: () -> Unit = {}, viewModel: WeatherViewModel = viewModel()) {
     val state by viewModel.uiState.collectAsState()
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -75,6 +76,7 @@ fun WeatherScreen(viewModel: WeatherViewModel = viewModel()) {
             WeatherHeader(
                 place = state.selectedPlace,
                 isLoading = state.isLoading,
+                onBack = onBack,
                 onRefresh = viewModel::refresh
             )
         }
@@ -123,7 +125,7 @@ fun WeatherScreen(viewModel: WeatherViewModel = viewModel()) {
 }
 
 @Composable
-private fun WeatherHeader(place: WeatherPlace, isLoading: Boolean, onRefresh: () -> Unit) {
+private fun WeatherHeader(place: WeatherPlace, isLoading: Boolean, onBack: () -> Unit, onRefresh: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(26.dp),
@@ -131,6 +133,9 @@ private fun WeatherHeader(place: WeatherPlace, isLoading: Boolean, onRefresh: ()
     ) {
         Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                }
                 Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surface) {
                     Icon(Icons.Default.WbSunny, contentDescription = null, modifier = Modifier.padding(12.dp),
                         tint = MaterialTheme.colorScheme.primary)

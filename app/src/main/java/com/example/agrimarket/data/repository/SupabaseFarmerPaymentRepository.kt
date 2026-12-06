@@ -22,6 +22,9 @@ class SupabaseFarmerPaymentRepository {
                 put("p_telebirr_number", details.telebirrNumber.trim())
                 put("p_cbe_account_name", details.cbeAccountName.trim())
                 put("p_cbe_account_number", details.cbeAccountNumber.trim())
+                put("p_address_region", details.addressRegion.trim())
+                put("p_address_zone", details.addressZone.trim())
+                put("p_address_city", details.addressCity.trim())
             }
         )
         // The server has already accepted the write when rpc() returns. Avoid
@@ -30,7 +33,11 @@ class SupabaseFarmerPaymentRepository {
             contactPhone = details.contactPhone.trim(),
             telebirrNumber = details.telebirrNumber.trim(),
             cbeAccountName = details.cbeAccountName.trim(),
-            cbeAccountNumber = details.cbeAccountNumber.trim()
+            cbeAccountNumber = details.cbeAccountNumber.trim(),
+            addressCountry = "Ethiopia",
+            addressRegion = details.addressRegion.trim(),
+            addressZone = details.addressZone.trim(),
+            addressCity = details.addressCity.trim()
         )
     }
 

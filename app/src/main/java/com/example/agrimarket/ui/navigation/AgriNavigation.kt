@@ -264,6 +264,12 @@ fun AgriNavigation() {
         }
     }
 
+    LaunchedEffect(currentRoute, authState.userId, isFarmer) {
+        if (currentRoute == "orders" && isFarmer) {
+            communicationViewModel.markOrderNotificationsRead()
+        }
+    }
+
     LaunchedEffect(currentRoute, authState.userId, authState.isAuthenticated, authState.isProfileVerified) {
         if (currentRoute == "messages" && authState.isAuthenticated && authState.isProfileVerified && !authState.role.equals("admin", ignoreCase = true)) {
             communicationViewModel.loadConversations(includeAdminConversations = false)
@@ -316,11 +322,17 @@ fun AgriNavigation() {
                                 val unreadMessages = destination.route == "messages" &&
                                     (communicationState.hasUnreadMessages || supportState.hasUnreadMessages)
                                 val cartItemCount = if (destination.route == "cart") cartViewModel.items.size else 0
-                                if (unreadMessages || cartItemCount > 0) {
+                                val profileBadgeCount = if (destination.route == "profile" && isFarmer) {
+                                    communicationState.unreadNotificationCount
+                                } else 0
+                                if (unreadMessages || cartItemCount > 0 || profileBadgeCount > 0) {
                                     BadgedBox(
                                         badge = {
                                             Badge(containerColor = Color(0xFFD92D3A)) {
-                                                if (destination.route == "cart") Text(cartItemCount.coerceAtMost(99).toString())
+                                                when {
+                                                    destination.route == "cart" -> Text(cartItemCount.coerceAtMost(99).toString())
+                                                    profileBadgeCount > 0 -> Text(profileBadgeCount.coerceAtMost(99).toString())
+                                                }
                                             }
                                         }
                                     ) {
@@ -329,6 +341,7 @@ fun AgriNavigation() {
                                             contentDescription = when {
                                                 unreadMessages -> "Messages, unread messages"
                                                 destination.route == "cart" -> "Cart, $cartItemCount items"
+                                                profileBadgeCount > 0 -> "Profile, $profileBadgeCount unread updates"
                                                 else -> stringResource(destination.labelResource)
                                             }
                                         )
@@ -385,7 +398,7 @@ fun AgriNavigation() {
                 else SignInRequired(onSignIn = { navController.navigate("auth") })
             }
             composable("weather") {
-                if (authState.isAuthenticated && authState.isProfileVerified) WeatherScreen()
+                if (authState.isAuthenticated && authState.isProfileVerified) WeatherScreen(onBack = { navController.popBackStack() })
                 else SignInRequired(onSignIn = { navController.navigate("auth") })
             }
             composable("cart") {
@@ -463,7 +476,7 @@ fun AgriNavigation() {
             }
             composable("notifications") {
                 if (authState.isAuthenticated && authState.isProfileVerified) {
-                    NotificationsScreen()
+                    NotificationsScreen(onBack = { navController.popBackStack() })
                 } else {
                     SignInRequired(onSignIn = { navController.navigate("auth") })
                 }
@@ -547,7 +560,9 @@ fun AgriNavigation() {
                         pendingOrderCount = managementState.orders.count { order ->
                             order.status.equals("pending", ignoreCase = true) &&
                                 order.paymentStatus.equals("manual_unverified", ignoreCase = true)
-                        }
+                        },
+                        unreadNotificationCount = communicationState.unreadNotificationCount,
+                        unreadOrderCount = communicationState.unreadOrderCount
                     )
                 } else SignInRequired(onSignIn = { navController.navigate("auth") })
             }
@@ -710,8 +725,8 @@ private fun AdvisoryScreen() {
 }
 
 @Composable
-private fun WeatherScreen() {
-    WeatherDashboardScreen()
+private fun WeatherScreen(onBack: () -> Unit) {
+    WeatherDashboardScreen(onBack = onBack)
 }
 
 
@@ -719,6 +734,8 @@ private fun WeatherScreen() {
 private fun ProfileScreen(
     onNavigate: (String) -> Unit,
     pendingOrderCount: Int = 0,
+    unreadNotificationCount: Int = 0,
+    unreadOrderCount: Int = 0,
     authViewModel: AuthViewModel = viewModel()
 ) {
     val uiState by authViewModel.uiState.collectAsState()
@@ -1004,12 +1021,14 @@ private fun ProfileScreen(
                             title = stringResource(R.string.orders_title),
                             description = "Review paid orders and update their progress.",
                             icon = Icons.Default.Receipt,
+                            badgeCount = unreadOrderCount,
                             onClick = { onNavigate("orders") }
                         )
                         ProfileQuickAction(
                             title = stringResource(R.string.feature_notifications),
                             description = "Order, payment, and message updates.",
                             icon = Icons.Default.Notifications,
+                            badgeCount = unreadNotificationCount,
                             onClick = { onNavigate("notifications") }
                         )
                     }

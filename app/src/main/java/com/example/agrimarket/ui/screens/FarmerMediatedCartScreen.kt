@@ -214,6 +214,13 @@ private fun FarmerCartRequestCard(
                     Text("Telebirr: " + (contact?.telebirrNumber?.ifBlank { null } ?: "Not provided"), style = MaterialTheme.typography.bodySmall)
                     val cbe = listOfNotNull(contact?.cbeAccountName?.takeIf(String::isNotBlank), contact?.cbeAccountNumber?.takeIf(String::isNotBlank)).joinToString(" · ").ifBlank { "Not provided" }
                     Text("CBE: " + cbe, style = MaterialTheme.typography.bodySmall)
+                    val address = listOfNotNull(
+                        contact?.addressCity?.takeIf(String::isNotBlank),
+                        contact?.addressZone?.takeIf(String::isNotBlank),
+                        contact?.addressRegion?.takeIf(String::isNotBlank),
+                        contact?.addressCountry?.takeIf(String::isNotBlank)
+                    ).joinToString(", ").ifBlank { "Not provided" }
+                    Text("Address: $address", style = MaterialTheme.typography.bodySmall)
                     Text("Payment and delivery are agreed directly with the farmer. The app does not collect or verify payment.", style = MaterialTheme.typography.bodySmall, color = Color(0xFF5D4037))
                 }
             }

@@ -17,7 +17,9 @@ data class CommunicationListState(
     val error: String? = null,
     val conversations: List<ChatConversation> = emptyList(),
     val hasUnreadMessages: Boolean = false,
-    val notifications: List<AppNotification> = emptyList()
+    val notifications: List<AppNotification> = emptyList(),
+    val unreadNotificationCount: Int = 0,
+    val unreadOrderCount: Int = 0
 )
 
 class CommunicationViewModel(application: Application) : AndroidViewModel(application) {
@@ -41,20 +43,63 @@ class CommunicationViewModel(application: Application) : AndroidViewModel(applic
         } catch (_: Exception) {
             // Keep the last known badge state when a background refresh has a network error.
         }
+        refreshNotificationCounts()
     }
 
     fun loadNotifications() = load {
         _state.value = _state.value.copy(notifications = repository.notifications())
+        refreshNotificationCounts()
     }
 
     fun markRead(id: String) {
         viewModelScope.launch {
-            runCatching { repository.markRead(id) }
+            try {
+                repository.markRead(id)
+                _state.value = _state.value.copy(
+                    notifications = _state.value.notifications.map {
+                        if (it.id == id) it.copy(readAt = it.readAt ?: "read") else it
+                    }
+                )
+                refreshNotificationCounts()
+            } catch (cancellation: kotlinx.coroutines.CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                // Keep the unread badge until the server confirms the read receipt.
+            }
+        }
+    }
+
+    fun markOrderNotificationsRead() {
+        viewModelScope.launch {
+            try {
+                repository.markOrderNotificationsRead()
+                _state.value = _state.value.copy(
+                    notifications = _state.value.notifications.map { notification ->
+                        if (notification.notificationType.equals("order", ignoreCase = true)) {
+                            notification.copy(readAt = notification.readAt ?: "read")
+                        } else notification
+                    }
+                )
+                refreshNotificationCounts()
+            } catch (cancellation: kotlinx.coroutines.CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                // Keep the badge until the server confirms that order updates were read.
+            }
+        }
+    }
+
+    private suspend fun refreshNotificationCounts() {
+        try {
+            val (unreadCount, unreadOrderCount) = repository.unreadNotificationCounts()
             _state.value = _state.value.copy(
-                notifications = _state.value.notifications.map {
-                    if (it.id == id) it.copy(readAt = it.readAt ?: "read") else it
-                }
+                unreadNotificationCount = unreadCount,
+                unreadOrderCount = unreadOrderCount
             )
+        } catch (cancellation: kotlinx.coroutines.CancellationException) {
+            throw cancellation
+        } catch (_: Exception) {
+            // Preserve last known badge values during a temporary network failure.
         }
     }
 
