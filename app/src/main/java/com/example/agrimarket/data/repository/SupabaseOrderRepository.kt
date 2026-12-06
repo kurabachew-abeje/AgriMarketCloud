@@ -39,7 +39,7 @@ class SupabaseOrderRepository {
                     }
                 })
             }
-        ).decodeSingle<FarmerOrderRequestDto>()
+        ).decodeAs<FarmerOrderRequestDto>()
     }
 
     suspend fun resolveFarmerOrderRequest(orderId: String, action: String) {
@@ -62,7 +62,7 @@ class SupabaseOrderRepository {
         return supabaseClient.postgrest.rpc(
             function = "get_farmer_order_request_status",
             parameters = buildJsonObject { put("p_request_id", requestId.trim()) }
-        ).decodeSingle()
+        ).decodeAs<FarmerOrderRequestStatusDto>()
     }
 
     suspend fun resolveDemoOrder(orderId: String, action: String) {

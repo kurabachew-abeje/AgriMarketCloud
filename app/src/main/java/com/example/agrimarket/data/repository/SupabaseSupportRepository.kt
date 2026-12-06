@@ -149,7 +149,7 @@ class SupabaseSupportRepository {
                 put("p_body", cleanBody)
             }
         )
-        return result.decodeSingle<String>()
+        return result.decodeAs<String>()
     }
 
     suspend fun sendMessage(conversationId: String, body: String): SupportMessage {

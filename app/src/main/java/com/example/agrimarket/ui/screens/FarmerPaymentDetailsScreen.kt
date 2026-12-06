@@ -54,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.agrimarket.data.location.EthiopianAdministrativeAreas
+import com.example.agrimarket.viewmodel.FarmerPaymentDetailsLoadState
 import com.example.agrimarket.viewmodel.FarmerPaymentDetailsViewModel
 
 private val PaymentFarmerGreen = Color(0xFF1B7A4C)
@@ -82,40 +83,95 @@ fun FarmerPaymentDetailsScreen(
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("Payment & contact", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 Text(
-                    if (viewModel.hasSavedDetails && !viewModel.isEditing) "Your saved details for buyer requests."
-                    else "Add the details buyers need to arrange payment and pickup.",
+                    when {
+                        viewModel.loadState == FarmerPaymentDetailsLoadState.Loading -> "Checking for saved details…"
+                        viewModel.loadState == FarmerPaymentDetailsLoadState.Error -> "Your saved details could not be confirmed."
+                        viewModel.loadState == FarmerPaymentDetailsLoadState.Saved && !viewModel.isEditing -> "Your saved details for buyer requests."
+                        viewModel.loadState == FarmerPaymentDetailsLoadState.Saved -> "Update the details buyers use to contact you."
+                        else -> "Add the details buyers need to arrange payment and pickup."
+                    },
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
 
-        if (viewModel.isLoading) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                CircularProgressIndicator(color = PaymentFarmerGreen)
-            }
-        }
-
-        if (viewModel.hasSavedDetails && !viewModel.isEditing) {
-            viewModel.message?.takeIf { !viewModel.isError }?.let { message ->
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFFE2F2E8))
+        when (viewModel.loadState) {
+            FarmerPaymentDetailsLoadState.Loading -> {
+                Column(
+                    Modifier.fillMaxWidth().padding(vertical = 48.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text(message, Modifier.padding(horizontal = 16.dp, vertical = 12.dp), color = PaymentFarmerGreen)
+                    CircularProgressIndicator(color = PaymentFarmerGreen)
+                    Text("Loading your saved details…", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            SavedPaymentDetailsCard(viewModel)
-            OutlinedButton(
-                onClick = viewModel::beginEditing,
-                modifier = Modifier.fillMaxWidth().height(54.dp),
-                shape = RoundedCornerShape(16.dp)
-            ) {
-                Icon(Icons.Default.Edit, contentDescription = null, tint = PaymentFarmerGreen)
-                Spacer(Modifier.width(8.dp))
-                Text("Edit details", color = PaymentFarmerGreen, fontWeight = FontWeight.Bold)
+            FarmerPaymentDetailsLoadState.Error -> {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFDEBEC))
+                ) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            viewModel.message ?: "Could not load your saved details. Check your connection and try again.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                        OutlinedButton(onClick = viewModel::load, enabled = !viewModel.isLoading) {
+                            Text("Try again")
+                        }
+                    }
+                }
             }
-        } else {
-            if (!viewModel.hasSavedDetails && !viewModel.isLoading) {
+            FarmerPaymentDetailsLoadState.Saved -> {
+                if (!viewModel.isEditing) {
+                    viewModel.message?.takeIf { !viewModel.isError }?.let { message ->
+                        Card(
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFFE2F2E8))
+                        ) {
+                            Text(message, Modifier.padding(horizontal = 16.dp, vertical = 12.dp), color = PaymentFarmerGreen)
+                        }
+                    }
+                    SavedPaymentDetailsCard(viewModel)
+                    OutlinedButton(
+                        onClick = viewModel::beginEditing,
+                        modifier = Modifier.fillMaxWidth().height(54.dp),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Icon(Icons.Default.Edit, contentDescription = null, tint = PaymentFarmerGreen)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Edit details", color = PaymentFarmerGreen, fontWeight = FontWeight.Bold)
+                    }
+                } else {
+                    PaymentDetailsForm(
+                        viewModel = viewModel,
+                        onChooseRegion = { selectingRegion = true },
+                        onChooseZone = { selectingZone = true }
+                    )
+                    Text(
+                        "Payment is arranged directly between you and the buyer. The app does not collect or verify payment.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    viewModel.message?.let {
+                        Text(it, color = if (viewModel.isError) MaterialTheme.colorScheme.error else PaymentFarmerGreen)
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        OutlinedButton(
+                            onClick = viewModel::cancelEditing,
+                            modifier = Modifier.weight(1f).height(54.dp),
+                            enabled = !viewModel.isSaving,
+                            shape = RoundedCornerShape(16.dp)
+                        ) { Text("Cancel") }
+                        SaveDetailsButton(viewModel, Modifier.weight(1f))
+                    }
+                }
+            }
+            FarmerPaymentDetailsLoadState.Empty -> {
                 Card(
                     shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(containerColor = Color(0xFFE6F1E7))
@@ -127,32 +183,20 @@ fun FarmerPaymentDetailsScreen(
                         color = Color(0xFF245D3D)
                     )
                 }
-            }
-            PaymentDetailsForm(
-                viewModel = viewModel,
-                onChooseRegion = { selectingRegion = true },
-                onChooseZone = { selectingZone = true }
-            )
-            Text(
-                "Payment is arranged directly between you and the buyer. The app does not collect or verify payment.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            viewModel.message?.let {
-                Text(it, color = if (viewModel.isError) MaterialTheme.colorScheme.error else PaymentFarmerGreen)
-            }
-            Button(
-                onClick = viewModel::save,
-                modifier = Modifier.fillMaxWidth().height(54.dp),
-                enabled = !viewModel.isLoading && !viewModel.isSaving,
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = PaymentFarmerGreen)
-            ) {
-                if (viewModel.isSaving) {
-                    CircularProgressIndicator(color = Color.White, modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
-                } else {
-                    Text("Save details", fontWeight = FontWeight.Bold)
+                PaymentDetailsForm(
+                    viewModel = viewModel,
+                    onChooseRegion = { selectingRegion = true },
+                    onChooseZone = { selectingZone = true }
+                )
+                Text(
+                    "Payment is arranged directly between you and the buyer. The app does not collect or verify payment.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                viewModel.message?.let {
+                    Text(it, color = if (viewModel.isError) MaterialTheme.colorScheme.error else PaymentFarmerGreen)
                 }
+                SaveDetailsButton(viewModel, Modifier.fillMaxWidth())
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -175,6 +219,23 @@ fun FarmerPaymentDetailsScreen(
             onDismiss = { selectingZone = false },
             onSelect = { viewModel.selectAddressZone(it); selectingZone = false }
         )
+    }
+}
+
+@Composable
+private fun SaveDetailsButton(viewModel: FarmerPaymentDetailsViewModel, modifier: Modifier) {
+    Button(
+        onClick = viewModel::save,
+        modifier = modifier.height(54.dp),
+        enabled = !viewModel.isLoading && !viewModel.isSaving,
+        shape = RoundedCornerShape(16.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = PaymentFarmerGreen)
+    ) {
+        if (viewModel.isSaving) {
+            CircularProgressIndicator(color = Color.White, modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+        } else {
+            Text("Save details", fontWeight = FontWeight.Bold)
+        }
     }
 }
 

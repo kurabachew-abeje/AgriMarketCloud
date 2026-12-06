@@ -12,7 +12,7 @@ class SupabaseFarmerPaymentRepository {
         supabaseClient.postgrest.rpc(
             function = "get_my_farmer_payment_details",
             parameters = buildJsonObject {}
-        ).decodeSingle()
+        ).decodeAs<FarmerPaymentDetailsDto>()
 
     suspend fun saveMyDetails(details: FarmerPaymentDetailsDto): FarmerPaymentDetailsDto {
         supabaseClient.postgrest.rpc(
@@ -45,5 +45,5 @@ class SupabaseFarmerPaymentRepository {
         supabaseClient.postgrest.rpc(
             function = "get_cart_farmer_contact",
             parameters = buildJsonObject { put("p_farmer_id", farmerId) }
-        ).decodeSingle()
+        ).decodeAs<FarmerCartContactDto>()
 }

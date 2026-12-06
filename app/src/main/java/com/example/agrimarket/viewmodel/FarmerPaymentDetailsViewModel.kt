@@ -10,9 +10,15 @@ import com.example.agrimarket.data.AppContainer
 import com.example.agrimarket.data.location.EthiopianAdministrativeAreas
 import com.example.agrimarket.data.remote.apiMessage
 import com.example.agrimarket.data.remote.supabase.FarmerPaymentDetailsDto
-import io.github.jan.supabase.exceptions.RestException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+
+enum class FarmerPaymentDetailsLoadState {
+    Loading,
+    Empty,
+    Saved,
+    Error
+}
 
 class FarmerPaymentDetailsViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = AppContainer.farmerPaymentRepository
@@ -35,6 +41,8 @@ class FarmerPaymentDetailsViewModel(application: Application) : AndroidViewModel
         private set
     var hasSavedDetails by mutableStateOf(false)
         private set
+    var loadState by mutableStateOf(FarmerPaymentDetailsLoadState.Loading)
+        private set
     var isEditing by mutableStateOf(false)
         private set
     var isLoading by mutableStateOf(false)
@@ -45,11 +53,13 @@ class FarmerPaymentDetailsViewModel(application: Application) : AndroidViewModel
         private set
     var isError by mutableStateOf(false)
         private set
+    private var persistedDetails: FarmerPaymentDetailsDto? = null
 
     fun load() {
         if (isLoading || isSaving) return
         viewModelScope.launch {
             isLoading = true
+            loadState = FarmerPaymentDetailsLoadState.Loading
             message = null
             isError = false
             try {
@@ -57,13 +67,10 @@ class FarmerPaymentDetailsViewModel(application: Application) : AndroidViewModel
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (error: Exception) {
-                if (isMissingSavedDetails(error)) {
-                    applyDetails(FarmerPaymentDetailsDto())
-                } else {
-                    // Keep the form available: a farmer can still enter details and retry saving.
-                    message = error.apiMessage("Could not refresh saved details. Enter your details and try again.")
-                    isError = true
-                }
+                // A failed lookup is not proof that this is a first-time account.
+                loadState = FarmerPaymentDetailsLoadState.Error
+                message = error.apiMessage("Could not load your saved details. Check your connection and try again.")
+                isError = true
             } finally {
                 isLoading = false
             }
@@ -71,8 +78,13 @@ class FarmerPaymentDetailsViewModel(application: Application) : AndroidViewModel
     }
 
     fun beginEditing() {
+        if (!hasSavedDetails) return
         isEditing = true
         clearMessage()
+    }
+
+    fun cancelEditing() {
+        persistedDetails?.let(::applyDetails)
     }
 
     fun updateContactPhone(value: String) { contactPhone = value.take(40); clearMessage() }
@@ -169,16 +181,10 @@ class FarmerPaymentDetailsViewModel(application: Application) : AndroidViewModel
             addressRegion, addressZone, addressCity
         ).any(String::isNotBlank)
         isEditing = !hasSavedDetails
+        persistedDetails = details.takeIf { hasSavedDetails }
+        loadState = if (hasSavedDetails) FarmerPaymentDetailsLoadState.Saved else FarmerPaymentDetailsLoadState.Empty
         message = null
         isError = false
-    }
-
-    private fun isMissingSavedDetails(error: Exception): Boolean {
-        val details = sequenceOf(error.message, (error as? RestException)?.description)
-            .filterNotNull()
-            .joinToString(" ")
-            .lowercase()
-        return "pgrst116" in details || "no rows returned" in details || "0 rows" in details
     }
 
     private fun clearMessage() {
