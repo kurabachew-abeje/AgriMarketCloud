@@ -14,9 +14,6 @@ import java.io.IOException
 import java.io.InputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.MultipartBody
-import okhttp3.RequestBody.Companion.toRequestBody
 
 private const val MAX_EDGE_PX = 1600
 private const val MAX_UPLOAD_BYTES = 5 * 1024 * 1024
@@ -126,11 +123,4 @@ private fun openProductPhotoInput(
     }.getOrNull()?.let { return it }
     return runCatching { resolver.openAssetFileDescriptor(uri, "r")?.createInputStream() }
         .getOrNull()
-}
-
-/** Keeps the legacy PHP multipart endpoint compatible with the shared image processing path. */
-internal suspend fun prepareProductPhotoPart(context: Context, uri: Uri): MultipartBody.Part {
-    val body = prepareProductPhotoBytes(context, uri)
-        .toRequestBody("image/jpeg".toMediaType())
-    return MultipartBody.Part.createFormData("image", "product-photo.jpg", body)
 }

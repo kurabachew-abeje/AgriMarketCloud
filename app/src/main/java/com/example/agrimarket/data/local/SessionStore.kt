@@ -24,10 +24,6 @@ class SessionStore(context: Context) {
         preferences[onboardingCompletedKey] ?: false
     }
 
-    val legacyToken: Flow<String?> = dataStore.data.map { preferences ->
-        preferences[legacyTokenKey]
-    }
-
     val cachedUser: Flow<SessionUser?> = dataStore.data.map { preferences ->
         val id = preferences[userIdKey]
         val email = preferences[emailKey]
@@ -35,16 +31,6 @@ class SessionStore(context: Context) {
         val role = preferences[roleKey]
         if (id == null || email == null || displayName == null || role == null) null
         else SessionUser(id, email, displayName, role)
-    }
-
-    suspend fun saveLegacySession(token: String, user: SessionUser) {
-        dataStore.edit { preferences ->
-            preferences[legacyTokenKey] = token
-            preferences[userIdKey] = user.id
-            preferences[emailKey] = user.email
-            preferences[displayNameKey] = user.displayName
-            preferences[roleKey] = user.role
-        }
     }
 
     suspend fun saveCachedUser(user: SessionUser) {

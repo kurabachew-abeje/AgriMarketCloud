@@ -1,17 +1,10 @@
 package com.example.agrimarket.data.remote
 
-import com.example.agrimarket.data.Product
 import com.google.gson.JsonParser
 import io.github.jan.supabase.exceptions.RestException
 import retrofit2.HttpException
 import java.util.Locale
 import kotlin.coroutines.cancellation.CancellationException
-
-data class ApiEnvelope<T>(
-    val success: Boolean,
-    val data: T? = null,
-    val message: String = ""
-)
 
 data class SessionUser(
     val id: String,
@@ -21,32 +14,10 @@ data class SessionUser(
     val isActive: Boolean = true
 )
 
-data class AuthPayload(val token: String, val user: SessionUser)
-data class AuthRequest(val email: String, val password: String)
-data class RegisterRequest(
-    val email: String,
-    val password: String,
-    val displayName: String,
-    val role: String
-)
-data class DisplayNameRequest(val displayName: String)
-
 data class Category(
     val id: String,
     val name: String,
     val description: String = ""
-)
-data class CategoryRequest(val name: String, val description: String = "")
-
-data class ProductRequest(
-    val name: String,
-    val categoryId: String,
-    val description: String,
-    val priceETB: Double,
-    val quantity: Double,
-    val unit: String,
-    val imageUrl: String = "",
-    val status: String = "draft"
 )
 data class OrderItem(
     val productId: String,
@@ -71,8 +42,6 @@ data class MarketplaceOrder(
     val buyerName: String = "",
     val farmerName: String = ""
 )
-data class OrderStatusRequest(val status: String)
-
 data class AppNotification(
     val id: String,
     val title: String,
@@ -82,9 +51,6 @@ data class AppNotification(
     val readAt: String? = null,
     val createdAt: String = ""
 )
-data class PushTokenRequest(val token: String)
-
-data class CreateConversationRequest(val productId: String)
 data class ChatConversation(
     val id: String,
     val productId: String = "",
@@ -108,8 +74,6 @@ data class ChatMessage(
     val createdAt: String = "",
     val isMine: Boolean = false
 )
-data class SendMessageRequest(val body: String)
-
 data class SupportConversation(
     val id: String,
     val openedBy: String,
@@ -142,13 +106,6 @@ data class AdvisoryArticle(
     val date: String = "",
     val isPublished: Boolean = true
 )
-data class AdvisoryRequest(
-    val title: String,
-    val body: String,
-    val category: String,
-    val isPublished: Boolean = true
-)
-
 data class UserAccount(
     val id: String,
     val email: String,
@@ -202,24 +159,6 @@ data class DashboardSummary(
 /** Snapshot total for completed farmer order records. */
 data class OrderValueSummary(
     val completedOrderValueETB: Double = 0.0
-)
-
-fun ApiEnvelope<*>.requireSuccess(): Unit {
-    if (!success) throw IllegalStateException(message)
-}
-
-fun <T> ApiEnvelope<T>.requireData(): T =
-    data ?: throw IllegalStateException(message)
-
-fun Product.toRequest(): ProductRequest = ProductRequest(
-    name = name,
-    categoryId = categoryId,
-    description = description,
-    priceETB = priceETB,
-    quantity = quantity,
-    unit = unit,
-    imageUrl = imageUrl,
-    status = status
 )
 
 /**
