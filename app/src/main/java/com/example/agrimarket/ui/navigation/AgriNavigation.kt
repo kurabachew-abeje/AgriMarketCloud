@@ -71,12 +71,15 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -87,10 +90,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.channels.Channel
 import com.example.agrimarket.R
 import com.example.agrimarket.data.Product
 import com.example.agrimarket.ui.screens.AuthScreen
+import com.example.agrimarket.ui.components.SamaBrandMark
+import com.example.agrimarket.ui.components.SmartAgriLogo
+import com.example.agrimarket.ui.screens.FarmerApplicationStatusScreen
 import com.example.agrimarket.ui.screens.ProductDetailsScreen
 import com.example.agrimarket.viewmodel.AuthViewModel
 import com.example.agrimarket.viewmodel.ProductViewModel
@@ -124,6 +133,7 @@ import com.example.agrimarket.ui.screens.FarmerDashboardScreen
 import com.example.agrimarket.viewmodel.CommunicationViewModel
 import com.example.agrimarket.viewmodel.ManagementViewModel
 import com.example.agrimarket.viewmodel.SupportViewModel
+import com.example.agrimarket.viewmodel.AccountAccessState
 
 private data class NavDestination(
     val route: String,
@@ -131,7 +141,15 @@ private data class NavDestination(
     val icon: ImageVector
 )
 
-private fun destinationsFor(role: String?, isProfileVerified: Boolean): List<NavDestination> = buildList {
+private fun destinationsFor(
+    role: String?,
+    isProfileVerified: Boolean,
+    accountAccess: AccountAccessState?
+): List<NavDestination> = buildList {
+    if (accountAccess is AccountAccessState.FarmerApplicant ||
+        accountAccess == AccountAccessState.FarmerApprovedAwaitingSignIn ||
+        accountAccess is AccountAccessState.Unavailable || accountAccess == null
+    ) return@buildList
     val normalizedRole = if (isProfileVerified) role?.lowercase(Locale.ROOT) else null
     add(NavDestination("home", if (normalizedRole == "admin") R.string.admin_navigation_overview else R.string.navigation_home, Icons.Default.Home))
     when (normalizedRole) {
@@ -164,6 +182,8 @@ fun AgriNavigation() {
     val navController = rememberNavController()
     val authViewModel: AuthViewModel = viewModel()
     val authState by authViewModel.uiState.collectAsState()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val latestAuthState by rememberUpdatedState(authState)
     val cartViewModel: CartViewModel = viewModel()
     val communicationViewModel: CommunicationViewModel = viewModel()
     val communicationState by communicationViewModel.state.collectAsState()
@@ -179,10 +199,13 @@ fun AgriNavigation() {
     }
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
-    val destinations = destinationsFor(authState.role, authState.isProfileVerified)
-    val isBuyer = authState.isProfileVerified && authState.role.equals("buyer", ignoreCase = true)
-    val isFarmer = authState.isProfileVerified && authState.role.equals("farmer", ignoreCase = true)
-    val isAdmin = authState.isProfileVerified && authState.role.equals("admin", ignoreCase = true)
+    val destinations = destinationsFor(authState.role, authState.isProfileVerified, authState.accountAccess)
+    val isBuyer = authState.isProfileVerified && authState.accountAccess == AccountAccessState.Buyer
+    val isFarmer = authState.isProfileVerified && authState.accountAccess == AccountAccessState.ApprovedFarmer &&
+        authState.role.equals("farmer", ignoreCase = true)
+    val isAdmin = authState.isProfileVerified && authState.accountAccess == AccountAccessState.Admin
+    val isOtherRole = authState.accountAccess is AccountAccessState.OtherRole
+    val isResolvedAppAccount = isBuyer || isFarmer || isAdmin || isOtherRole
     val baseColorScheme = MaterialTheme.colorScheme
     val roleColorScheme = when {
         isBuyer -> baseColorScheme.copy(
@@ -220,6 +243,19 @@ fun AgriNavigation() {
         else -> baseColorScheme
     }
 
+    DisposableEffect(lifecycleOwner, authViewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            val state = latestAuthState
+            if (event == Lifecycle.Event.ON_RESUME && state.isAuthenticated &&
+                !state.isLoading && !state.isAccountStateLoading
+            ) {
+                authViewModel.refreshAccountState()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     LaunchedEffect(snackbarQueue) {
         for (message in snackbarQueue) {
             snackbarHostState.showSnackbar(message, duration = SnackbarDuration.Short)
@@ -244,10 +280,10 @@ fun AgriNavigation() {
         }
     }
 
-    LaunchedEffect(authState.userId, authState.isAuthenticated, authState.isProfileVerified) {
+    LaunchedEffect(authState.userId, authState.isAuthenticated, authState.isProfileVerified, authState.accountAccess) {
         supportViewModel.clearForAccountChange()
         managementViewModel.clearOrdersForAccountChange()
-        if (authState.isAuthenticated && authState.isProfileVerified) {
+        if (authState.isAuthenticated && authState.isProfileVerified && isResolvedAppAccount) {
             communicationViewModel.refreshUnreadCount()
             supportViewModel.refreshUnreadCount()
             while (true) {
@@ -276,16 +312,52 @@ fun AgriNavigation() {
         }
     }
 
-    LaunchedEffect(authState.isAuthenticated, authState.isProfileVerified, authState.isLoading, authState.message, currentRoute) {
-        if (!authState.isLoading && (!authState.isAuthenticated || !authState.isProfileVerified) && currentRoute != null && currentRoute != "auth") {
-            navController.navigate("auth") {
-                popUpTo(0) { inclusive = true }
-                launchSingleTop = true
+    LaunchedEffect(
+        authState.isAuthenticated,
+        authState.isProfileVerified,
+        authState.isLoading,
+        authState.isAccountStateLoading,
+        authState.accountAccess,
+        authState.message,
+        currentRoute
+    ) {
+        val access = authState.accountAccess
+        when {
+            !authState.isLoading && !authState.isAuthenticated && currentRoute != null && currentRoute != "auth" -> {
+                navController.navigate("auth") {
+                    popUpTo(0) { inclusive = true }
+                    launchSingleTop = true
+                }
             }
-        } else if (authState.isAuthenticated && authState.isProfileVerified && currentRoute == "auth" && authState.message == null) {
-            navController.navigate("home") {
-                popUpTo("auth") { inclusive = true }
-                launchSingleTop = true
+            authState.isAuthenticated && access == AccountAccessState.FarmerApprovedAwaitingSignIn &&
+                currentRoute != "farmerApplicationStatus" -> {
+                navController.navigate("farmerApplicationStatus") {
+                    popUpTo(0) { inclusive = true }
+                    launchSingleTop = true
+                }
+            }
+            authState.isAuthenticated && authState.isProfileVerified && !authState.isAccountStateLoading &&
+                access is AccountAccessState.FarmerApplicant && currentRoute != "farmerApplicationStatus" -> {
+                navController.navigate("farmerApplicationStatus") {
+                    popUpTo(0) { inclusive = true }
+                    launchSingleTop = true
+                }
+            }
+            authState.isAuthenticated && access is AccountAccessState.Unavailable &&
+                !authState.isFarmerRegistrationActive && currentRoute != "accountStatusUnavailable" -> {
+                navController.navigate("accountStatusUnavailable") {
+                    popUpTo(0) { inclusive = true }
+                    launchSingleTop = true
+                }
+            }
+            authState.isAuthenticated && authState.isProfileVerified && !authState.isAccountStateLoading &&
+                (isResolvedAppAccount || access is AccountAccessState.OtherRole) &&
+                (currentRoute == "farmerApplicationStatus" || currentRoute == "accountStatusUnavailable" ||
+                    (currentRoute == "auth" && authState.message == null)) -> {
+                navController.navigate("home") {
+                    popUpTo(0) { inclusive = true }
+                    launchSingleTop = true
+                }
             }
         }
     }
@@ -300,7 +372,7 @@ fun AgriNavigation() {
         },
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         bottomBar = {
-            if (authState.isAuthenticated && authState.isProfileVerified && currentRoute != "auth" && currentRoute != "productDetails" && currentRoute != "adminProductDetails" && currentRoute?.startsWith("chat/") != true && currentRoute?.startsWith("supportChat/") != true) {
+            if (authState.isAuthenticated && authState.isProfileVerified && isResolvedAppAccount && currentRoute != "auth" && currentRoute != "farmerApplicationStatus" && currentRoute != "accountStatusUnavailable" && currentRoute != "productDetails" && currentRoute != "adminProductDetails" && currentRoute?.startsWith("chat/") != true && currentRoute?.startsWith("supportChat/") != true) {
                 NavigationBar(
                     containerColor = MaterialTheme.colorScheme.surface,
                     tonalElevation = 4.dp
@@ -362,9 +434,56 @@ fun AgriNavigation() {
             startDestination = "auth",
             modifier = Modifier.padding(innerPadding)
         ) {
-            composable("home") {
+            composable("farmerApplicationStatus") {
                 if (authState.isAuthenticated && authState.isProfileVerified) {
-                    if (authState.role.equals("farmer", ignoreCase = true)) {
+                    FarmerApplicationStatusScreen(
+                        state = authState,
+                        onRefresh = { authViewModel.refreshAccountState() },
+                        onSignOut = { authViewModel.signOut() },
+                        onContinueApproved = { authViewModel.continueAfterFarmerApproval() },
+                        onDocumentChanged = { document -> authViewModel.clearFarmerDocumentStatus(document) },
+                        onSubmitDocuments = { documents -> authViewModel.submitFarmerApplicationDocuments(documents) }
+                    )
+                } else AccountStateLoadingScreen("Sign in to check your Farmer application.")
+            }
+            composable("accountStatusUnavailable") {
+                FarmerApplicationStatusScreen(
+                    state = authState,
+                    onRefresh = { authViewModel.refreshAccountState() },
+                    onSignOut = { authViewModel.signOut() },
+                    onContinueApproved = { authViewModel.continueAfterFarmerApproval() },
+                    onDocumentChanged = { document -> authViewModel.clearFarmerDocumentStatus(document) },
+                    onSubmitDocuments = { documents -> authViewModel.submitFarmerApplicationDocuments(documents) }
+                )
+            }
+            composable("home") {
+                if (authState.isAuthenticated && authState.isProfileVerified && !authState.isAccountStateLoading) {
+                    when {
+                    authState.accountAccess is AccountAccessState.FarmerApplicant -> FarmerApplicationStatusScreen(
+                        state = authState,
+                        onRefresh = { authViewModel.refreshAccountState() },
+                        onSignOut = { authViewModel.signOut() },
+                        onContinueApproved = { authViewModel.continueAfterFarmerApproval() },
+                        onDocumentChanged = { document -> authViewModel.clearFarmerDocumentStatus(document) },
+                        onSubmitDocuments = { documents -> authViewModel.submitFarmerApplicationDocuments(documents) }
+                    )
+                    authState.accountAccess == AccountAccessState.FarmerApprovedAwaitingSignIn -> FarmerApplicationStatusScreen(
+                        state = authState,
+                        onRefresh = { authViewModel.refreshAccountState() },
+                        onSignOut = { authViewModel.signOut() },
+                        onContinueApproved = { authViewModel.continueAfterFarmerApproval() },
+                        onDocumentChanged = { document -> authViewModel.clearFarmerDocumentStatus(document) },
+                        onSubmitDocuments = { documents -> authViewModel.submitFarmerApplicationDocuments(documents) }
+                    )
+                    authState.accountAccess is AccountAccessState.Unavailable -> FarmerApplicationStatusScreen(
+                        state = authState,
+                        onRefresh = { authViewModel.refreshAccountState() },
+                        onSignOut = { authViewModel.signOut() },
+                        onContinueApproved = { authViewModel.continueAfterFarmerApproval() },
+                        onDocumentChanged = { document -> authViewModel.clearFarmerDocumentStatus(document) },
+                        onSubmitDocuments = { documents -> authViewModel.submitFarmerApplicationDocuments(documents) }
+                    )
+                    isFarmer -> {
                         FarmerDashboardScreen(
                             displayName = authState.displayName,
                             onOpenProducts = { navController.navigate("farmerTools") { launchSingleTop = true } },
@@ -377,7 +496,8 @@ fun AgriNavigation() {
                             onOpenWeather = { navController.navigate("weather") { launchSingleTop = true } },
                             viewModel = managementViewModel
                         )
-                    } else if (authState.role.equals("admin", ignoreCase = true)) {
+                    }
+                    isAdmin -> {
                         AdminDashboardScreen(
                             displayName = authState.displayName,
                             onOpenInsights = { navController.navigate("adminInsights") },
@@ -385,24 +505,29 @@ fun AgriNavigation() {
                             onOpenOrders = { navController.navigate("orders") { launchSingleTop = true } },
                             viewModel = managementViewModel
                         )
-                    } else {
+                    }
+                    isBuyer -> {
                         BuyerMarketplaceScreen(
                             displayName = authState.displayName,
                             onProductClick = { product -> selectedProduct = product; navController.navigate("productDetails") }
                         )
                     }
-                } else SignInRequired(onSignIn = { navController.navigate("auth") })
+                    isOtherRole -> AdvisoryFeedScreen()
+                    else -> AccountStateLoadingScreen("Checking your account access…")
+                    }
+                } else if (authState.isAccountStateLoading) AccountStateLoadingScreen("Checking your account access…")
+                else SignInRequired(onSignIn = { navController.navigate("auth") })
             }
             composable("advisory") {
-                if (authState.isAuthenticated && authState.isProfileVerified) AdvisoryFeedScreen()
+                if (authState.isAuthenticated && authState.isProfileVerified && isResolvedAppAccount) AdvisoryFeedScreen()
                 else SignInRequired(onSignIn = { navController.navigate("auth") })
             }
             composable("weather") {
-                if (authState.isAuthenticated && authState.isProfileVerified) WeatherScreen(onBack = { navController.popBackStack() })
+                if (authState.isAuthenticated && authState.isProfileVerified && isResolvedAppAccount) WeatherScreen(onBack = { navController.popBackStack() })
                 else SignInRequired(onSignIn = { navController.navigate("auth") })
             }
             composable("cart") {
-                if (authState.isAuthenticated && authState.isProfileVerified) {
+                if (isBuyer) {
                     val normalizedRole = authState.role?.lowercase(Locale.ROOT)
                     FarmerMediatedCartScreen(
                         cartViewModel = cartViewModel,
@@ -418,7 +543,7 @@ fun AgriNavigation() {
             }
             composable("orders") {
                 val normalizedRole = authState.role?.lowercase(Locale.ROOT)
-                if (authState.isAuthenticated && authState.isProfileVerified && (normalizedRole == "buyer" || normalizedRole == "farmer" || normalizedRole == "admin")) {
+                if (authState.isAuthenticated && authState.isProfileVerified && (isBuyer || isFarmer || isAdmin)) {
                     OrdersScreen(
                         role = normalizedRole.orEmpty(),
                         onBack = { navController.popBackStack() },
@@ -430,15 +555,15 @@ fun AgriNavigation() {
                 }
             }
             composable("farmerPaymentDetails") {
-                if (authState.isAuthenticated && authState.isProfileVerified && authState.role.equals("farmer", ignoreCase = true)) {
+                if (isFarmer) {
                     FarmerPaymentDetailsScreen(onBack = { navController.popBackStack() })
                 } else {
                     SignInRequired(onSignIn = { navController.navigate("auth") })
                 }
             }
             composable("messages") {
-                if (authState.isAuthenticated && authState.isProfileVerified) {
-                    if (authState.role.equals("admin", ignoreCase = true)) {
+                if (isResolvedAppAccount) {
+                    if (isAdmin) {
                         SupportInboxScreen(isAdmin = true, onOpenConversation = { id -> navController.navigate("supportChat/$id") }, viewModel = supportViewModel)
                     } else MessagesScreen(
                         onOpenConversation = { id -> navController.navigate("chat/$id") },
@@ -451,7 +576,7 @@ fun AgriNavigation() {
             }
             composable("supportInbox") {
                 val normalizedRole = authState.role?.lowercase(Locale.ROOT)
-                if (authState.isAuthenticated && authState.isProfileVerified && normalizedRole in setOf("buyer", "farmer", "admin")) {
+                if (authState.isAuthenticated && authState.isProfileVerified && (isBuyer || isFarmer || isAdmin)) {
                     SupportInboxScreen(
                         isAdmin = normalizedRole == "admin",
                         onOpenConversation = { id -> navController.navigate("supportChat/$id") },
@@ -465,7 +590,7 @@ fun AgriNavigation() {
                 arguments = listOf(navArgument("conversationId") { type = NavType.StringType })
             ) { entry ->
                 val normalizedRole = authState.role?.lowercase(Locale.ROOT)
-                if (authState.isAuthenticated && authState.isProfileVerified && normalizedRole in setOf("buyer", "farmer", "admin")) {
+                if (authState.isAuthenticated && authState.isProfileVerified && (isBuyer || isFarmer || isAdmin)) {
                     SupportChatScreen(
                         conversationId = entry.arguments?.getString("conversationId").orEmpty(),
                         isAdmin = normalizedRole == "admin",
@@ -475,7 +600,7 @@ fun AgriNavigation() {
                 } else SignInRequired(onSignIn = { navController.navigate("auth") })
             }
             composable("notifications") {
-                if (authState.isAuthenticated && authState.isProfileVerified) {
+                if (isResolvedAppAccount) {
                     NotificationsScreen(onBack = { navController.popBackStack() })
                 } else {
                     SignInRequired(onSignIn = { navController.navigate("auth") })
@@ -486,7 +611,7 @@ fun AgriNavigation() {
                 arguments = listOf(navArgument("productId") { type = NavType.StringType })
             ) { entry ->
                 val normalizedRole = authState.role?.lowercase(Locale.ROOT)
-                if (authState.isAuthenticated && authState.isProfileVerified && normalizedRole == "buyer") {
+                if (isBuyer) {
                     ChatScreen(productId = entry.arguments?.getString("productId"), conversationId = null, onBack = { navController.popBackStack() })
                 } else {
                     SignInRequired(onSignIn = { navController.navigate("auth") })
@@ -497,7 +622,7 @@ fun AgriNavigation() {
                 arguments = listOf(navArgument("conversationId") { type = NavType.StringType })
             ) { entry ->
                 val normalizedRole = authState.role?.lowercase(Locale.ROOT)
-                if (authState.isAuthenticated && authState.isProfileVerified && normalizedRole in setOf("buyer", "farmer")) {
+                if (authState.isAuthenticated && authState.isProfileVerified && (isBuyer || isFarmer)) {
                     ChatScreen(
                         productId = null,
                         conversationId = entry.arguments?.getString("conversationId"),
@@ -509,7 +634,7 @@ fun AgriNavigation() {
             }
             composable("farmerTools") {
                 val normalizedRole = authState.role?.lowercase(Locale.ROOT)
-                if (authState.isAuthenticated && authState.isProfileVerified && (normalizedRole == "farmer" || normalizedRole == "admin")) {
+                if (authState.isAuthenticated && authState.isProfileVerified && (isFarmer || isAdmin)) {
                     FarmerToolsScreen(
                         viewModel = managementViewModel,
                         initiallyCreateProduct = openFarmerProductEditor,
@@ -520,8 +645,7 @@ fun AgriNavigation() {
                 }
             }
             composable("admin") {
-                val normalizedRole = authState.role?.lowercase(Locale.ROOT)
-                if (authState.isAuthenticated && authState.isProfileVerified && normalizedRole == "admin") {
+                if (isAdmin) {
                     AdminScreen(
                         onOpenOrders = { navController.navigate("orders") { launchSingleTop = true } },
                         onOpenProduct = { product ->
@@ -535,14 +659,14 @@ fun AgriNavigation() {
                 }
             }
             composable("adminInsights") {
-                if (authState.isAuthenticated && authState.isProfileVerified && authState.role.equals("admin", ignoreCase = true)) {
+                if (isAdmin) {
                     AdminInsightsScreen(onBack = { navController.popBackStack() }, viewModel = managementViewModel)
                 } else {
                     SignInRequired(onSignIn = { navController.navigate("auth") })
                 }
             }
             composable("adminSettings") {
-                if (authState.isAuthenticated && authState.isProfileVerified && authState.role.equals("admin", ignoreCase = true)) {
+                if (isAdmin) {
                     AdminSettingsScreen(
                         authViewModel = authViewModel,
                         managementViewModel = managementViewModel,
@@ -553,8 +677,10 @@ fun AgriNavigation() {
                 }
             }
             composable("profile") {
-                if (authState.isAuthenticated && authState.isProfileVerified) {
-                    ProfileScreen(
+                when {
+                    authState.isLoading || authState.isAccountStateLoading ->
+                        AccountStateLoadingScreen("Loading your profile…")
+                    isResolvedAppAccount -> ProfileScreen(
                         onNavigate = { route -> navController.navigate(route) { launchSingleTop = true } },
                         authViewModel = authViewModel,
                         pendingOrderCount = managementState.orders.count { order ->
@@ -564,23 +690,37 @@ fun AgriNavigation() {
                         unreadNotificationCount = communicationState.unreadNotificationCount,
                         unreadOrderCount = communicationState.unreadOrderCount
                     )
-                } else SignInRequired(onSignIn = { navController.navigate("auth") })
+                    !authState.isAuthenticated -> SignInRequired(onSignIn = { navController.navigate("auth") })
+                    else -> AccountStateRecoveryScreen(
+                        onRefresh = { authViewModel.refreshAccountState() },
+                        onSignOut = { authViewModel.signOut() }
+                    )
+                }
             }
             composable("auth") {
-                AuthScreen(
+                if (authState.isAuthenticated && authState.isAccountStateLoading) {
+                    AccountStateLoadingScreen("Checking your account and Farmer application…")
+                } else {
+                    AuthScreen(
                     onAuthenticated = {
-                        navController.navigate("home") {
+                        val destination = when (authState.accountAccess) {
+                            is AccountAccessState.FarmerApplicant -> "farmerApplicationStatus"
+                            is AccountAccessState.Unavailable -> "accountStatusUnavailable"
+                            else -> "home"
+                        }
+                        navController.navigate(destination) {
                             popUpTo(0) { inclusive = true }
                             launchSingleTop = true
                         }
                     },
                     authViewModel = authViewModel
-                )
+                    )
+                }
             }
             composable("productDetails") {
-                if (authState.isAuthenticated && authState.isProfileVerified) selectedProduct?.let { product ->
+                if (isBuyer) selectedProduct?.let { product ->
                     val normalizedRole = if (authState.isProfileVerified) authState.role?.lowercase(Locale.ROOT) else null
-                    val canMessage = authState.isAuthenticated && authState.isProfileVerified && normalizedRole == "buyer"
+                    val canMessage = isBuyer
                     ProductDetailsScreen(
                         product = product,
                         onBack = { selectedProduct = null; navController.popBackStack() },
@@ -592,7 +732,7 @@ fun AgriNavigation() {
                 } else SignInRequired(onSignIn = { navController.navigate("auth") })
             }
             composable("adminProductDetails") {
-                if (authState.isAuthenticated && authState.isProfileVerified && authState.role.equals("admin", ignoreCase = true)) {
+                if (isAdmin) {
                     selectedProduct?.let { product ->
                         ProductDetailsScreen(
                             product = product,
@@ -638,16 +778,11 @@ private fun SignInRequired(onSignIn: () -> Unit) {
                 ) {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
-                        color = Color(0xFFF5B027),
+                        color = Color.Transparent,
                         modifier = Modifier.size(56.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.Eco,
-                                contentDescription = null,
-                                tint = Color(0xFF0C3823),
-                                modifier = Modifier.size(32.dp)
-                            )
+                            SamaBrandMark(modifier = Modifier.fillMaxSize())
                         }
                     }
 
@@ -681,6 +816,70 @@ private fun SignInRequired(onSignIn: () -> Unit) {
                             color = Color.White
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccountStateLoadingScreen(message: String) {
+    Box(
+        modifier = Modifier.fillMaxSize().background(Color(0xFFF2F6EF)),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            CircularProgressIndicator()
+            Text(message, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
+        }
+    }
+}
+
+@Composable
+private fun AccountStateRecoveryScreen(
+    onRefresh: () -> Unit,
+    onSignOut: () -> Unit
+) {
+    Box(
+        modifier = Modifier.fillMaxSize().background(Color(0xFFF2F6EF)),
+        contentAlignment = Alignment.Center
+    ) {
+        Card(
+            modifier = Modifier.fillMaxWidth().padding(24.dp),
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    "Your session is active",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    "We could not confirm your account profile yet. Refresh to try again. Protected account features stay unavailable until your role is verified.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                Button(
+                    onClick = onRefresh,
+                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Text("Refresh account")
+                }
+                TextButton(onClick = onSignOut) {
+                    Text("Sign out")
                 }
             }
         }
@@ -744,7 +943,6 @@ private fun ProfileScreen(
     var isEditingName by rememberSaveable { mutableStateOf(false) }
     var showSignOutConfirmation by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) { authViewModel.refreshAuthState() }
     LaunchedEffect(uiState.displayName) { editedName = uiState.displayName }
     LaunchedEffect(uiState.message, uiState.isError) {
         if (uiState.message == profileUpdatedMessage && !uiState.isError) isEditingName = false
@@ -786,25 +984,9 @@ private fun ProfileScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (isBuyer) Color(0xFFDDECF3) else Color(0xFFF5B027),
-                            modifier = Modifier.size(38.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Default.Eco,
-                                    contentDescription = null,
-                                    tint = profileHeaderColor,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
-                        }
-                        Text(
-                            text = "SAMA",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color.White
+                        SmartAgriLogo(
+                            modifier = Modifier.width(200.dp).height(42.dp),
+                            onDarkBackground = true
                         )
                     }
 

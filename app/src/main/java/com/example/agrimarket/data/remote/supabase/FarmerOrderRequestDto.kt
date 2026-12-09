@@ -21,7 +21,8 @@ data class FarmerOrderRequestStatusDto(
     val committed: Boolean = false,
     @SerialName("order_id") val orderId: String? = null,
     @SerialName("farmer_id") val farmerId: String? = null,
-    @SerialName("conversation_id") val conversationId: String? = null
+    @SerialName("conversation_id") val conversationId: String? = null,
+    @SerialName("status") val status: String? = null
 )
 
 @Serializable

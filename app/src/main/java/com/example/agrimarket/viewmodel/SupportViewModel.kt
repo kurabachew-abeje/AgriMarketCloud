@@ -1,23 +1,29 @@
 package com.example.agrimarket.viewmodel
 
 import android.app.Application
+import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.agrimarket.data.AppContainer
 import com.example.agrimarket.data.remote.SupportConversation
 import com.example.agrimarket.data.remote.SupportMessage
 import com.example.agrimarket.data.remote.apiMessage
+import com.example.agrimarket.data.remote.supabase.supabaseClient
+import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.exceptions.RestException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.security.MessageDigest
+import java.util.UUID
 
 data class SupportUiState(
     val isLoading: Boolean = false,
     val isSending: Boolean = false,
     val error: String? = null,
+    val successMessage: String? = null,
     val conversations: List<SupportConversation> = emptyList(),
     val conversationId: String? = null,
     val messages: List<SupportMessage> = emptyList(),
@@ -26,6 +32,7 @@ data class SupportUiState(
 
 class SupportViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = AppContainer.supportRepository
+    private val requestPreferences = application.getSharedPreferences("support_request_attempts", Context.MODE_PRIVATE)
     private val _state = MutableStateFlow(SupportUiState())
     val state: StateFlow<SupportUiState> = _state.asStateFlow()
 
@@ -56,17 +63,79 @@ class SupportViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun createConversation(subject: String, body: String, onCreated: (String) -> Unit) {
+        if (_state.value.isSending) return
+        val cleanSubject = subject.trim()
+        val cleanBody = body.trim()
+        _state.value = _state.value.copy(isSending = true, error = null, successMessage = null)
         viewModelScope.launch {
-            _state.value = _state.value.copy(isSending = true, error = null)
             try {
-                val id = repository.createConversation(subject, body)
-                _state.value = _state.value.copy(isSending = false, conversationId = id, error = null)
-                onCreated(id)
+                val userId = supabaseClient.auth.currentUserOrNull()?.id
+                    ?: throw IllegalStateException("Sign in to contact support.")
+                val requestId = supportRequestId(userId, cleanSubject, cleanBody)
+                val id = repository.createConversation(cleanSubject, cleanBody, requestId)
+                _state.value = _state.value.copy(
+                    isSending = false,
+                    conversationId = id,
+                    error = null,
+                    successMessage = "Your support request was sent successfully."
+                )
+                try {
+                    onCreated(id)
+                    clearSupportRequest(userId, requestId)
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (_: Exception) {
+                    // The backend accepted the request; only navigation failed.
+                    _state.value = _state.value.copy(
+                        isSending = false,
+                        error = null,
+                        successMessage = "Your request was sent. Open Support messages to continue."
+                    )
+                }
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (error: Exception) {
-                _state.value = _state.value.copy(isSending = false, error = error.supportMessage("Could not send your support request. Check your connection and try again."))
+                _state.value = _state.value.copy(
+                    isSending = false,
+                    error = error.supportMessage("Could not send your support request. Check your connection and try again."),
+                    successMessage = null
+                )
+            } finally {
+                _state.value = _state.value.copy(isSending = false)
             }
+        }
+    }
+
+    fun clearSuccessMessage() {
+        _state.value = _state.value.copy(successMessage = null)
+    }
+
+    private fun supportRequestId(userId: String, subject: String, body: String): String {
+        val fingerprint = MessageDigest.getInstance("SHA-256")
+            .digest("$subject\u0000$body".toByteArray(Charsets.UTF_8))
+            .joinToString("") { byte -> (byte.toInt() and 0xff).toString(16).padStart(2, '0') }
+        val key = "$userId.pending_request_id"
+        val fingerprintKey = "$userId.pending_fingerprint"
+        val existingId = requestPreferences.getString(key, null)
+        val existingFingerprint = requestPreferences.getString(fingerprintKey, null)
+        if (existingId != null && existingFingerprint == fingerprint) return existingId
+
+        val newId = UUID.randomUUID().toString()
+        val saved = requestPreferences.edit()
+            .putString(key, newId)
+            .putString(fingerprintKey, fingerprint)
+            .commit()
+        check(saved) { "Could not safely save the support request for retry." }
+        return newId
+    }
+
+    private fun clearSupportRequest(userId: String, requestId: String) {
+        val key = "$userId.pending_request_id"
+        if (requestPreferences.getString(key, null) == requestId) {
+            requestPreferences.edit()
+                .remove(key)
+                .remove("$userId.pending_fingerprint")
+                .apply()
         }
     }
 

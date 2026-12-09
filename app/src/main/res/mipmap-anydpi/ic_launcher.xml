@@ -1,0 +1,8 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="#1F5F3C" />
+        </shape>
+    </item>
+    <item android:drawable="@drawable/ic_sama_brand_mark" />
+</layer-list>

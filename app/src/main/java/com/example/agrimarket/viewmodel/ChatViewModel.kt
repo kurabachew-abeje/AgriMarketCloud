@@ -46,7 +46,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openConversation(conversationId: String, isAdmin: Boolean = false) {
-        if (activeConversationId == conversationId) return
+        if (activeConversationId == conversationId) {
+            // A conversation can be reopened after the order RPC has inserted
+            // its automatic message. Refresh it even when this ViewModel still
+            // points at the same conversation ID.
+            isAdminReadOnly = isAdmin
+            viewModelScope.launch { refreshMessages() }
+            return
+        }
         activeConversationId = conversationId
         isAdminReadOnly = isAdmin
         viewModelScope.launch {

@@ -6,3 +6,7 @@ verify_jwt = false
 # This worker authorizes itself with FCM_DISPATCH_SECRET.
 [functions.fcm-dispatch]
 verify_jwt = false
+
+# This worker authorizes itself with FARMER_VERIFICATION_EMAIL_SECRET.
+[functions.farmer-verification-email]
+verify_jwt = false

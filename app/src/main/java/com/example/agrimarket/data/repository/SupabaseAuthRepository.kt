@@ -9,12 +9,14 @@ import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.auth.providers.builtin.Email
 import io.github.jan.supabase.auth.providers.Google
 import io.github.jan.supabase.auth.providers.builtin.IDToken
+import io.github.jan.supabase.auth.status.SessionStatus
 import io.github.jan.supabase.exceptions.RestException
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.query.Order
 import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.client.plugins.ResponseException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.io.IOException
@@ -34,17 +36,27 @@ import java.util.Locale
 class SupabaseAuthRepository(
     private val sessionStore: SessionStore
 ) {
-    suspend fun register(email: String, password: String, displayName: String): RegistrationResult {
+    suspend fun register(
+        email: String,
+        password: String,
+        displayName: String,
+        redirectUrl: String? = null,
+        farmerApplicantIntent: Boolean = false
+    ): RegistrationResult {
         val cleanEmail = email.trim()
         val cleanName = displayName.trim()
 
         // 1. Register with Supabase Auth (Sending only permitted display_name metadata)
         try {
-            supabaseClient.auth.signUpWith(Email) {
+            supabaseClient.auth.signUpWith(Email, redirectUrl = redirectUrl) {
                 this.email = cleanEmail
                 this.password = password
                 data = buildJsonObject {
                     put("display_name", cleanName)
+                    if (farmerApplicantIntent) {
+                        // Preserve the application flow across email confirmation. This never grants Farmer permissions.
+                        put("registration_intent", "farmer_verification")
+                    }
                 }
             }
         } catch (e: Exception) {
@@ -110,8 +122,7 @@ class SupabaseAuthRepository(
                 // Do NOT sign out or clear session on temporary failure; report profile verification unavailable
                 throw IllegalStateException("Network or server error: Could not verify user profile. Please try again.")
             }
-            // Definitive failure (4xx, missing profile)
-            signOut()
+            // Keep the Auth session. A profile endpoint failure is not proof that credentials were revoked.
             throw IllegalStateException("Authentication failed: User profile not found.")
         }
 
@@ -145,7 +156,6 @@ class SupabaseAuthRepository(
             if (isTemporaryFailure(e)) {
                 throw IllegalStateException("Network or server error: Could not verify your profile. Please try again.")
             }
-            signOut()
             throw IllegalStateException("Authentication failed: User profile not found.")
         }
 
@@ -160,20 +170,28 @@ class SupabaseAuthRepository(
     }
 
     suspend fun restoreSession(): SessionRestoreResult {
-        val currentSession = try {
-            supabaseClient.auth.currentSessionOrNull()
+        val auth = supabaseClient.auth
+        val sessionStatus = try {
+            // Auth loads its persisted session asynchronously during plugin initialization.
+            // Do not interpret the initial empty state as a user sign-out.
+            auth.awaitInitialization()
+            auth.sessionStatus.value
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            if (isTemporaryFailure(e)) {
-                return SessionRestoreResult.TemporarilyUnavailable
-            }
-            sessionStore.clearSessionUser()
-            return SessionRestoreResult.NotAuthenticated
+            return temporarilyUnavailable(sessionMayBeActive = true)
         }
 
-        if (currentSession?.user?.id == null) {
-            sessionStore.clearSessionUser()
-            return SessionRestoreResult.NotAuthenticated
+        when (sessionStatus) {
+            is SessionStatus.Authenticated -> Unit
+            is SessionStatus.RefreshFailure -> {
+                // Supabase is retaining and retrying this session after a transient refresh failure.
+                return temporarilyUnavailable(sessionMayBeActive = true)
+            }
+            is SessionStatus.NotAuthenticated -> {
+                sessionStore.clearSessionUser()
+                return SessionRestoreResult.NotAuthenticated
+            }
+            SessionStatus.Initializing -> return temporarilyUnavailable(sessionMayBeActive = true)
         }
 
         return when (val profileResult = fetchAuthenticatedProfile()) {
@@ -184,10 +202,10 @@ class SupabaseAuthRepository(
                 SessionRestoreResult.NotAuthenticated
             }
             is ProfileResult.ProfileNotFound -> {
-                SessionRestoreResult.NotAuthenticated
+                temporarilyUnavailable(sessionMayBeActive = true)
             }
             is ProfileResult.TemporarilyUnavailable -> {
-                SessionRestoreResult.TemporarilyUnavailable
+                temporarilyUnavailable(sessionMayBeActive = true)
             }
         }
     }
@@ -211,10 +229,24 @@ class SupabaseAuthRepository(
             if (isTemporaryFailure(e)) {
                 ProfileResult.TemporarilyUnavailable
             } else {
-                signOut()
+                // A profile/RLS/schema response failure must not erase a valid Auth session.
                 ProfileResult.ProfileNotFound
             }
         }
+    }
+
+    private suspend fun temporarilyUnavailable(sessionMayBeActive: Boolean): SessionRestoreResult.TemporarilyUnavailable {
+        val cachedUser = try {
+            sessionStore.cachedUser.first()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        return SessionRestoreResult.TemporarilyUnavailable(
+            cachedUser = cachedUser,
+            sessionMayBeActive = sessionMayBeActive || cachedUser != null
+        )
     }
 
     suspend fun refreshProfile(): ProfileResult = fetchAuthenticatedProfile()

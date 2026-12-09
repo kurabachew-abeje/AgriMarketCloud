@@ -18,7 +18,10 @@ sealed interface RegistrationResult {
 sealed interface SessionRestoreResult {
     data class Authenticated(val user: SessionUser) : SessionRestoreResult
     data object NotAuthenticated : SessionRestoreResult
-    data object TemporarilyUnavailable : SessionRestoreResult
+    data class TemporarilyUnavailable(
+        val cachedUser: SessionUser? = null,
+        val sessionMayBeActive: Boolean = cachedUser != null
+    ) : SessionRestoreResult
 }
 
 /**

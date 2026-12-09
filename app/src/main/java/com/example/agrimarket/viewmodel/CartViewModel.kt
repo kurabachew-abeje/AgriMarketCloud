@@ -32,7 +32,12 @@ class CartViewModel(application: Application) : AndroidViewModel(application) {
     private val requestPrefs = application.getSharedPreferences("farmer_order_request_attempts", Context.MODE_PRIVATE)
     val items: List<CartItem> get() = _items.toList()
     val farmerContacts = mutableStateMapOf<String, FarmerCartContactDto>()
+    val farmerContactErrors = mutableStateMapOf<String, String>()
+    val loadingFarmerContactIds = mutableStateMapOf<String, Boolean>()
     val pendingOrderRequests = mutableStateMapOf<String, PendingFarmerRequest>()
+    val orderStatusErrors = mutableStateMapOf<String, String>()
+    val orderStatusFeedback = mutableStateMapOf<String, String>()
+    val checkingOrderStatusIds = mutableStateMapOf<String, Boolean>()
 
     var message by mutableStateOf<String?>(null)
         private set
@@ -55,7 +60,12 @@ class CartViewModel(application: Application) : AndroidViewModel(application) {
                         _items.clear()
                         message = null
                         farmerContacts.clear()
+                        farmerContactErrors.clear()
+                        loadingFarmerContactIds.clear()
                         pendingOrderRequests.clear()
+                        orderStatusErrors.clear()
+                        orderStatusFeedback.clear()
+                        checkingOrderStatusIds.clear()
                     }
                     else -> Unit
                 }
@@ -94,23 +104,39 @@ class CartViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun loadFarmerContacts(userId: String, cartItems: List<CartItem>) {
         val farmerIds = cartItems.map { it.product.sellerId }.filter(String::isNotBlank).distinct()
         farmerContacts.keys.toList().filterNot(farmerIds::contains).forEach(farmerContacts::remove)
+        farmerContactErrors.keys.toList().filterNot(farmerIds::contains).forEach(farmerContactErrors::remove)
         if (farmerIds.isEmpty()) return
         isLoadingFarmerContacts = true
         try {
-            for (farmerId in farmerIds) {
-                try {
-                    val contact = AppContainer.farmerPaymentRepository.getCartContact(farmerId)
-                    if (supabaseClient.auth.currentUserOrNull()?.id == userId) {
-                        farmerContacts[farmerId] = contact
-                    }
-                } catch (cancellation: CancellationException) {
-                    throw cancellation
-                } catch (_: Exception) {
-                    farmerContacts.remove(farmerId)
-                }
-            }
+            farmerIds.forEach { loadFarmerContact(userId, it) }
         } finally {
             isLoadingFarmerContacts = false
+        }
+    }
+
+    fun retryFarmerContact(farmerId: String) {
+        val userId = supabaseClient.auth.currentUserOrNull()?.id ?: return
+        if (farmerId.isBlank() || loadingFarmerContactIds[farmerId] == true) return
+        viewModelScope.launch { loadFarmerContact(userId, farmerId) }
+    }
+
+    private suspend fun loadFarmerContact(userId: String, farmerId: String) {
+        loadingFarmerContactIds[farmerId] = true
+        farmerContactErrors.remove(farmerId)
+        try {
+            val contact = AppContainer.farmerPaymentRepository.getCartContact(farmerId)
+            if (supabaseClient.auth.currentUserOrNull()?.id == userId) {
+                farmerContacts[farmerId] = contact
+            }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (error: Exception) {
+            farmerContacts.remove(farmerId)
+            if (supabaseClient.auth.currentUserOrNull()?.id == userId) {
+                farmerContactErrors[farmerId] = error.apiMessage("Could not load farmer details. Try again.")
+            }
+        } finally {
+            loadingFarmerContactIds.remove(farmerId)
         }
     }
 
@@ -138,10 +164,15 @@ class CartViewModel(application: Application) : AndroidViewModel(application) {
                     val recovered = request.copy(
                         orderId = status.orderId,
                         farmerId = status.farmerId ?: request.farmerId,
-                        conversationId = status.conversationId
+                        conversationId = status.conversationId,
+                        status = status.status
                     )
                     persistPendingFarmerRequest(userId, productId, recovered)
                     pendingOrderRequests[productId] = recovered
+                } else {
+                    val refreshed = request.copy(status = status.status)
+                    persistPendingFarmerRequest(userId, productId, refreshed)
+                    pendingOrderRequests[productId] = refreshed
                 }
             } catch (cancellation: CancellationException) {
                 throw cancellation
@@ -172,9 +203,85 @@ class CartViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun hasPendingRequest(productId: String): Boolean =
-        pendingOrderRequests.containsKey(productId) ||
-            supabaseClient.auth.currentUserOrNull()?.id?.let { readPendingFarmerRequest(it, productId) } != null
+    fun requestForProduct(productId: String): PendingFarmerRequest? =
+        pendingOrderRequests[productId]
+            ?: supabaseClient.auth.currentUserOrNull()?.id?.let { readPendingFarmerRequest(it, productId) }
+
+    fun isTerminalOrderStatus(status: String?): Boolean =
+        status?.lowercase()?.let { it in setOf("rejected", "declined", "completed", "cancelled") } == true
+
+    fun checkOrderStatus(productId: String) {
+        if (checkingOrderStatusIds[productId] == true) return
+        val userId = supabaseClient.auth.currentUserOrNull()?.id ?: return
+        val request = requestForProduct(productId) ?: run {
+            orderStatusErrors[productId] = "No order request is saved for this product."
+            return
+        }
+        checkingOrderStatusIds[productId] = true
+        orderStatusErrors.remove(productId)
+        orderStatusFeedback.remove(productId)
+        viewModelScope.launch {
+            try {
+                val requestStatus = try {
+                    supabaseOrderRepo.getFarmerOrderRequestStatus(request.requestId)
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (_: Exception) {
+                    null
+                }
+                val orderId = requestStatus?.orderId ?: request.orderId
+                if (requestStatus?.found == false && orderId.isNullOrBlank()) {
+                    clearPendingFarmerRequest(userId, productId)
+                    pendingOrderRequests.remove(productId)
+                    orderStatusErrors[productId] = "The request was not recorded. You can send it again."
+                } else {
+                    val latestStatus = requestStatus?.status
+                        ?.trim()
+                        ?.takeIf(String::isNotBlank)
+                        ?: orderId?.let { supabaseOrderRepo.getBuyerOrderStatus(it) }
+                        ?: throw IllegalStateException("The current order status is not available yet. Try again.")
+                    val refreshed = request.copy(
+                        orderId = orderId,
+                        farmerId = requestStatus?.farmerId ?: request.farmerId,
+                        conversationId = requestStatus?.conversationId ?: request.conversationId,
+                        status = latestStatus.lowercase()
+                    )
+                    persistPendingFarmerRequest(userId, productId, refreshed)
+                    pendingOrderRequests[productId] = refreshed
+                    orderStatusFeedback[productId] = "Updated just now · Current status: ${latestStatus.toDisplayOrderStatus()}"
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Exception) {
+                orderStatusErrors[productId] = error.apiMessage("Could not check the latest order status. Try again.")
+            } finally {
+                checkingOrderStatusIds.remove(productId)
+            }
+        }
+    }
+
+    fun continueOrderChat(productId: String, onConversationReady: (String) -> Unit) {
+        val request = requestForProduct(productId)
+        val conversationId = request?.conversationId
+        if (conversationId.isNullOrBlank()) {
+            orderStatusErrors[productId] = "The order chat is not available yet. Check the request status."
+            return
+        }
+        orderStatusErrors.remove(productId)
+        try {
+            onConversationReady(conversationId)
+        } catch (_: Exception) {
+            orderStatusErrors[productId] = "Your order is saved. Open Messages to continue with the farmer."
+        }
+    }
+
+    fun dismissOrderTracking(productId: String) {
+        val userId = supabaseClient.auth.currentUserOrNull()?.id ?: return
+        clearPendingFarmerRequest(userId, productId)
+        pendingOrderRequests.remove(productId)
+        orderStatusErrors.remove(productId)
+        orderStatusFeedback.remove(productId)
+    }
 
     fun addToCart(product: Product, quantity: Double = 1.0) {
         message = null
@@ -247,7 +354,12 @@ class CartViewModel(application: Application) : AndroidViewModel(application) {
             message = "Sign in as a buyer to send an order request."
             return
         }
-        val request = pendingOrderRequests[productId] ?: readPendingFarmerRequest(userId, productId) ?: run {
+        var existing = requestForProduct(productId)
+        if (existing != null && isTerminalOrderStatus(existing.status)) {
+            dismissOrderTracking(productId)
+            existing = null
+        }
+        val request = existing ?: run {
             val item = _items.firstOrNull { it.product.id == productId && it.product.sellerId == farmerId }
             if (item == null) {
                 message = "This product is no longer in your cart."
@@ -256,7 +368,9 @@ class CartViewModel(application: Application) : AndroidViewModel(application) {
             PendingFarmerRequest(
                 requestId = UUID.randomUUID().toString(),
                 farmerId = farmerId,
-                items = listOf(FarmerOrderRequestItem(item.product.id, item.quantity))
+                items = listOf(FarmerOrderRequestItem(item.product.id, item.quantity)),
+                productName = item.product.name,
+                farmerName = item.product.sellerName
             ).also {
                 if (!persistPendingFarmerRequest(userId, productId, it)) {
                     message = "Could not safely save this order request. Please try again."
@@ -277,35 +391,10 @@ class CartViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         if (!request.conversationId.isNullOrBlank()) {
-            executeOpenExistingConversation(userId, productId, request, onConversationReady)
+            continueOrderChat(productId, onConversationReady)
             return
         }
         executeFarmerOrderRequest(userId, productId, request, onConversationReady)
-    }
-
-    private fun executeOpenExistingConversation(
-        userId: String,
-        productId: String,
-        request: PendingFarmerRequest,
-        onConversationReady: (String) -> Unit
-    ) {
-        if (isSubmitting) return
-        isSubmitting = true
-        viewModelScope.launch {
-            try {
-                if (supabaseClient.auth.currentUserOrNull()?.id != userId) return@launch
-                onConversationReady(request.conversationId.orEmpty())
-                clearPendingFarmerRequest(userId, productId)
-                pendingOrderRequests.remove(productId)
-                message = "Order request already sent. Continue the discussion with the farmer in chat."
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (_: Exception) {
-                message = "Your request is already sent. Open Messages to continue with the farmer."
-            } finally {
-                isSubmitting = false
-            }
-        }
     }
 
     private fun executeFarmerOrderRequest(
@@ -348,16 +437,25 @@ class CartViewModel(application: Application) : AndroidViewModel(application) {
                     val savedRequest = request.copy(
                         orderId = result.orderId,
                         farmerId = result.farmerId,
-                        conversationId = result.conversationId
+                        conversationId = result.conversationId,
+                        status = "pending"
                     )
-                    persistPendingFarmerRequest(userId, productId, savedRequest)
+                    val locallySaved = persistPendingFarmerRequest(userId, productId, savedRequest)
                     pendingOrderRequests[productId] = savedRequest
-                    onConversationReady(result.conversationId)
-                    clearPendingFarmerRequest(userId, productId)
-                    pendingOrderRequests.remove(productId)
                     _items.removeAll { item -> request.items.any { it.productId == item.product.id } }
-                    message = "Order request sent. Continue the payment and delivery discussion in chat."
-                    loadCart()
+                    if (locallySaved) loadCart()
+                    message = if (locallySaved) {
+                        "Order request submitted. Check its status or continue in chat."
+                    } else {
+                        "Order request submitted. Continue in chat; reopen Orders to see its saved status."
+                    }
+                    try {
+                        onConversationReady(result.conversationId)
+                    } catch (_: Exception) {
+                        // Order creation and its automatic chat message already
+                        // committed. Keep tracking it and report success accurately.
+                        message = "Order request submitted. Open Messages to continue with the farmer."
+                    }
                 }
             } catch (cancellation: CancellationException) {
                 throw cancellation
@@ -387,6 +485,9 @@ class CartViewModel(application: Application) : AndroidViewModel(application) {
             .putString("$prefix.farmer_id", request.farmerId)
             .putString("$prefix.order_id", request.orderId)
             .putString("$prefix.conversation_id", request.conversationId)
+            .putString("$prefix.product_name", request.productName)
+            .putString("$prefix.farmer_name", request.farmerName)
+            .putString("$prefix.order_status", request.status)
             .commit()
     }
 
@@ -406,7 +507,10 @@ class CartViewModel(application: Application) : AndroidViewModel(application) {
             farmerId = farmerId,
             items = requestItems,
             orderId = requestPrefs.getString("$prefix.order_id", null),
-            conversationId = requestPrefs.getString("$prefix.conversation_id", null)
+            conversationId = requestPrefs.getString("$prefix.conversation_id", null),
+            productName = requestPrefs.getString("$prefix.product_name", "").orEmpty(),
+            farmerName = requestPrefs.getString("$prefix.farmer_name", "").orEmpty(),
+            status = requestPrefs.getString("$prefix.order_status", null)
         )
     } catch (_: Exception) {
         null
@@ -424,6 +528,9 @@ class CartViewModel(application: Application) : AndroidViewModel(application) {
             .remove("$prefix.farmer_id")
             .remove("$prefix.order_id")
             .remove("$prefix.conversation_id")
+            .remove("$prefix.product_name")
+            .remove("$prefix.farmer_name")
+            .remove("$prefix.order_status")
             .apply()
     }
 
@@ -450,6 +557,18 @@ class CartViewModel(application: Application) : AndroidViewModel(application) {
         val farmerId: String,
         val items: List<FarmerOrderRequestItem>,
         val orderId: String? = null,
-        val conversationId: String? = null
+        val conversationId: String? = null,
+        val productName: String = "",
+        val farmerName: String = "",
+        val status: String? = null
     )
+
+    private fun String.toDisplayOrderStatus(): String = when (trim().lowercase()) {
+        "pending" -> "Pending"
+        "accepted" -> "Accepted"
+        "rejected", "declined" -> "Declined"
+        "completed" -> "Completed"
+        "cancelled" -> "Cancelled"
+        else -> trim().replace('_', ' ').replaceFirstChar { it.uppercase() }
+    }
 }

@@ -199,6 +199,11 @@ data class DashboardSummary(
     val verifiedPaidValueETB: Double = 0.0
 )
 
+/** Snapshot total for completed farmer order records. */
+data class OrderValueSummary(
+    val completedOrderValueETB: Double = 0.0
+)
+
 fun ApiEnvelope<*>.requireSuccess(): Unit {
     if (!success) throw IllegalStateException(message)
 }

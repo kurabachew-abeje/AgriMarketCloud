@@ -3,6 +3,7 @@ package com.example.agrimarket.data.remote.supabase
 import com.example.agrimarket.BuildConfig
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.auth.Auth
+import io.github.jan.supabase.auth.FlowType
 import io.github.jan.supabase.createSupabaseClient
 import io.github.jan.supabase.functions.Functions
 import io.github.jan.supabase.postgrest.Postgrest
@@ -33,10 +34,22 @@ object SupabaseClientConfig {
             return raw
         }
 
+    /** Safe diagnostic identity derived from the public project URL. */
+    val projectReference: String
+        get() = url.substringAfter("://", "").substringBefore('.').takeIf { it.isNotBlank() }
+            ?: "unknown"
+
     val isConfigured: Boolean
         get() = BuildConfig.SUPABASE_URL.isNotBlank() &&
                 BuildConfig.SUPABASE_PUBLISHABLE_KEY.isNotBlank() &&
                 !BuildConfig.SUPABASE_URL.contains("your-supabase-project")
+}
+
+/** Farmer email-confirmation links return through this app-owned PKCE callback. */
+object SupabaseAuthRedirect {
+    const val SCHEME = "com.example.agrimarketcloud"
+    const val HOST = "auth-callback"
+    const val URL = "$SCHEME://$HOST"
 }
 
 val supabaseClient: SupabaseClient by lazy {
@@ -44,7 +57,14 @@ val supabaseClient: SupabaseClient by lazy {
         supabaseUrl = SupabaseClientConfig.url,
         supabaseKey = SupabaseClientConfig.publishableKey
     ) {
-        install(Auth)
+        install(Auth) {
+            scheme = SupabaseAuthRedirect.SCHEME
+            host = SupabaseAuthRedirect.HOST
+            flowType = FlowType.PKCE
+            autoLoadFromStorage = true
+            autoSaveToStorage = true
+            alwaysAutoRefresh = true
+        }
         install(Functions)
         install(Postgrest)
         install(Storage)

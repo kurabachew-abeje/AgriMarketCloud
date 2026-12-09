@@ -137,16 +137,19 @@ class SupabaseSupportRepository {
         }
     }
 
-    suspend fun createConversation(subject: String, body: String): String {
+    suspend fun createConversation(subject: String, body: String, requestId: String): String {
         val cleanSubject = subject.trim()
         val cleanBody = body.trim()
+        val cleanRequestId = requestId.trim()
         require(cleanSubject.isNotEmpty() && cleanSubject.length <= 120) { "Enter a subject of up to 120 characters." }
         require(cleanBody.isNotEmpty() && cleanBody.length <= 4000) { "Enter a message of up to 4,000 characters." }
+        require(cleanRequestId.isNotEmpty()) { "A support request ID is required." }
         val result = supabaseClient.postgrest.rpc(
             function = "create_support_conversation",
             parameters = buildJsonObject {
                 put("p_subject", cleanSubject)
                 put("p_body", cleanBody)
+                put("p_request_id", cleanRequestId)
             }
         )
         return result.decodeAs<String>()

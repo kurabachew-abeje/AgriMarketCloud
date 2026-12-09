@@ -1,6 +1,7 @@
 package com.example.agrimarket.data.repository
 
 import com.example.agrimarket.data.remote.MarketplaceOrder
+import com.example.agrimarket.data.remote.OrderValueSummary
 import com.example.agrimarket.data.remote.supabase.FarmerOrderRequestDto
 import com.example.agrimarket.data.remote.supabase.FarmerOrderRequestItem
 import com.example.agrimarket.data.remote.supabase.FarmerOrderRequestStatusDto
@@ -15,6 +16,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.util.Locale
 
 /** Supabase order queries and server-controlled farmer order requests. */
@@ -63,6 +66,26 @@ class SupabaseOrderRepository {
             function = "get_farmer_order_request_status",
             parameters = buildJsonObject { put("p_request_id", requestId.trim()) }
         ).decodeAs<FarmerOrderRequestStatusDto>()
+    }
+
+    /** Reads the buyer-visible order row as a fallback for older RPC responses. */
+    suspend fun getBuyerOrderStatus(orderId: String): String {
+        check(orderId.isNotBlank()) { "Order ID is required." }
+        val buyerId = supabaseClient.auth.currentUserOrNull()?.id
+            ?: error("Sign in to check this order's status.")
+        return supabaseClient
+            .from("orders")
+            .select(Columns.raw("status")) {
+                filter {
+                    eq("id", orderId.trim())
+                    eq("buyer_id", buyerId)
+                }
+            }
+            .decodeSingle<OrderDto>()
+            .status
+            .trim()
+            .lowercase(Locale.ROOT)
+            .also { check(it.isNotBlank()) { "The order has no status yet." } }
     }
 
     suspend fun resolveDemoOrder(orderId: String, action: String) {
@@ -133,6 +156,54 @@ class SupabaseOrderRepository {
         throw cancellation
     }
 
+    /** Reads the signed-in farmer's completed order value history. */
+    suspend fun getFarmerOrderValueSummary(): OrderValueSummary {
+        val farmerId = supabaseClient.auth.currentUserOrNull()?.id
+            ?: error("Sign in to view your order value.")
+        return getOrderValueSummary(farmerId)
+    }
+
+    /** Reads completed order value across farmers; Admin RLS remains authoritative. */
+    suspend fun getAdminOrderValueSummary(): OrderValueSummary {
+        check(supabaseClient.auth.currentUserOrNull()?.id != null) { "Authentication required." }
+        return getOrderValueSummary(farmerId = null)
+    }
+
+    private suspend fun getOrderValueSummary(farmerId: String?): OrderValueSummary {
+        var completedTotal = BigDecimal.ZERO
+        var offset = 0L
+
+        while (true) {
+            val page = supabaseClient
+                .from("orders")
+                .select(Columns.raw("id,status,total_etb,refund_status")) {
+                    filter {
+                        if (farmerId != null) eq("farmer_id", farmerId)
+                        eq("status", "completed")
+                    }
+                    order("created_at", Order.ASCENDING)
+                    order("id", Order.ASCENDING)
+                    range(offset, offset + ORDER_VALUE_PAGE_SIZE - 1)
+                }
+                .decodeList<OrderDto>()
+
+            page.forEach { order ->
+                if (order.refundStatus.equals("success", ignoreCase = true)) return@forEach
+                val value = BigDecimal.valueOf(order.totalEtb)
+                if (order.status.equals("completed", ignoreCase = true)) {
+                    completedTotal = completedTotal.add(value)
+                }
+            }
+
+            if (page.size < ORDER_VALUE_PAGE_SIZE) break
+            offset += page.size
+        }
+
+        return OrderValueSummary(
+            completedOrderValueETB = completedTotal.setScale(2, RoundingMode.HALF_UP).toDouble()
+        )
+    }
+
     suspend fun updateOrderStatus(orderId: String, newStatus: String): MarketplaceOrder {
         val cleanOrderId = orderId.trim()
         val cleanStatus = newStatus.trim().lowercase(Locale.ROOT)
@@ -160,6 +231,7 @@ class SupabaseOrderRepository {
     }
 
     private companion object {
+        const val ORDER_VALUE_PAGE_SIZE = 500L
         // Keep legacy orders readable on deployments that have not applied the
         // checkout migration. Payment fields in OrderDto have safe defaults.
         val orderColumns = Columns.raw("*, order_items(*)")

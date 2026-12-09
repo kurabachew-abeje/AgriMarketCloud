@@ -59,6 +59,7 @@ import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.PendingActions
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.Person
@@ -101,10 +102,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.agrimarket.data.Product
 import com.example.agrimarket.R
 import com.example.agrimarket.data.remote.AdvisoryArticle
-import com.example.agrimarket.data.remote.CreateUserRequest
 import com.example.agrimarket.data.remote.DashboardSummary
-import com.example.agrimarket.data.remote.UserUpdateRequest
 import com.example.agrimarket.viewmodel.ManagementViewModel
+import com.example.agrimarket.viewmodel.AdminFarmerVerificationViewModel
+import com.example.agrimarket.viewmodel.AdminApprovedFarmersViewModel
+import com.example.agrimarket.viewmodel.AdminGeneralUsersViewModel
 import com.example.agrimarket.ui.components.ProductPhotoPicker
 import com.example.agrimarket.ui.components.ProductImage
 import com.example.agrimarket.data.remote.apiMessage
@@ -559,6 +561,17 @@ private fun StandardOrdersScreen(role: String, onBack: () -> Unit, onContactSupp
                     )
                     if (order.paymentStatus == "manual_unverified") {
                         Text("The buyer and farmer arrange payment and delivery directly in chat. Payment is not verified by the app.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
+                        val orderProgressNote = when {
+                            role == "farmer" && order.status == "pending" -> "Pending: accept only after confirming you can supply the requested items."
+                            role == "farmer" && order.status == "accepted" -> "Accepted: you agreed to supply the items. Mark fulfilled only after delivery or handover; accepted orders are not included in the completed order value."
+                            role == "buyer" && order.status == "pending" -> "Pending: the farmer has not accepted or declined the request yet."
+                            role == "buyer" && order.status == "accepted" -> "Accepted: the farmer agreed to supply the items. The order is still in progress until it is fulfilled."
+                            order.status == "completed" -> "Completed: fulfillment has been marked done. Direct payment remains unverified by SAMA."
+                            else -> null
+                        }
+                        orderProgressNote?.let {
+                            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     } else if (order.paymentStatus == "simulated") {
                         Text("This order was created by the demo checkout. It does not represent a real payment.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
                     } else if (order.paymentStatus in setOf("legacy_unverified", "pending", "initializing")) {
@@ -609,7 +622,7 @@ private fun StandardOrdersScreen(role: String, onBack: () -> Unit, onContactSupp
                             Button(
                                 onClick = { viewModel.updateOrder(order.id, "completed") },
                                 enabled = !state.isLoading && !state.isSaving
-                            ) { Text(stringResource(R.string.orders_complete)) }
+                            ) { Text(if (order.paymentStatus == "manual_unverified") "Mark fulfilled" else stringResource(R.string.orders_complete)) }
                         }
                     }
                 }
@@ -1198,22 +1211,25 @@ private fun Double.prettyFarmerQuantity(): String = if (this % 1.0 == 0.0) toLon
 fun AdminScreen(
     onOpenOrders: () -> Unit = {},
     onOpenProduct: (Product) -> Unit = {},
-    viewModel: ManagementViewModel = viewModel()
+    viewModel: ManagementViewModel = viewModel(),
+    verificationViewModel: AdminFarmerVerificationViewModel = viewModel(),
+    approvedFarmersViewModel: AdminApprovedFarmersViewModel = viewModel(),
+    generalUsersViewModel: AdminGeneralUsersViewModel = viewModel()
 ) {
     val state by viewModel.uiState.collectAsState()
+    val verificationState by verificationViewModel.uiState.collectAsState()
+    val approvedFarmersState by approvedFarmersViewModel.uiState.collectAsState()
+    val generalUsersState by generalUsersViewModel.uiState.collectAsState()
     var section by rememberSaveable { mutableStateOf("Tools") }
     var categorySearch by rememberSaveable { mutableStateOf("") }
-    var userSearch by rememberSaveable { mutableStateOf("") }
     var articleSearch by rememberSaveable { mutableStateOf("") }
     var productSearch by rememberSaveable { mutableStateOf("") }
     var editCategory by remember { mutableStateOf<com.example.agrimarket.data.remote.Category?>(null) }
     var showCategoryDialog by rememberSaveable { mutableStateOf(false) }
     var editArticle by remember { mutableStateOf<AdvisoryArticle?>(null) }
     var showArticleDialog by rememberSaveable { mutableStateOf(false) }
-    var showUserDialog by rememberSaveable { mutableStateOf(false) }
     var categoryToDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
     var articleToDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
-    var userToDeactivateId by rememberSaveable { mutableStateOf<String?>(null) }
     val tabs = listOf(
         "Tools" to R.string.admin_navigation_tools,
         "Users" to R.string.admin_tab_users,
@@ -1223,9 +1239,6 @@ fun AdminScreen(
         "Advisory" to R.string.admin_tab_advisory
     )
     val filteredCategories = state.categories.filter { it.name.contains(categorySearch, ignoreCase = true) }
-    val filteredUsers = state.users.filter {
-        it.displayName.contains(userSearch, ignoreCase = true) || it.email.contains(userSearch, ignoreCase = true)
-    }
     val filteredArticles = state.advisories.filter {
         it.title.contains(articleSearch, ignoreCase = true) || it.category.contains(articleSearch, ignoreCase = true)
     }
@@ -1233,7 +1246,45 @@ fun AdminScreen(
     val filteredProducts = publishedProducts.filter {
         it.name.contains(productSearch, ignoreCase = true) || it.sellerName.contains(productSearch, ignoreCase = true)
     }
-    LaunchedEffect(Unit) { viewModel.loadAdmin() }
+    LaunchedEffect(Unit) {
+        viewModel.loadAdmin()
+        verificationViewModel.loadPendingApplications()
+        approvedFarmersViewModel.loadFarmers()
+        generalUsersViewModel.loadUsers()
+    }
+
+    LaunchedEffect(section) {
+        when (section) {
+            "NewFarmers" -> verificationViewModel.loadPendingApplications()
+            "ApprovedFarmers" -> approvedFarmersViewModel.loadFarmers()
+            "Users" -> generalUsersViewModel.loadUsers()
+        }
+    }
+
+    if (section == "NewFarmers") {
+        AdminFarmerVerificationScreen(
+            onBack = { section = "Tools" },
+            onDecisionComplete = { viewModel.loadAdmin() },
+            viewModel = verificationViewModel
+        )
+        return
+    }
+
+    if (section == "ApprovedFarmers") {
+        AdminApprovedFarmersScreen(
+            onBack = { section = "Tools" },
+            viewModel = approvedFarmersViewModel
+        )
+        return
+    }
+
+    if (section == "Users") {
+        AdminGeneralUsersScreen(
+            onBack = { section = "Tools" },
+            viewModel = generalUsersViewModel
+        )
+        return
+    }
 
     Box(
         modifier = Modifier
@@ -1345,7 +1396,16 @@ fun AdminScreen(
                 "Tools" -> item {
                     AdminToolsLanding(
                         summary = state.dashboard,
+                        pendingFarmersState = verificationState,
+                        approvedFarmersState = approvedFarmersState,
+                        generalUsersState = generalUsersState,
                         onOpenSection = { section = it },
+                        onOpenPendingFarmers = { section = "NewFarmers" },
+                        onOpenApprovedFarmers = { section = "ApprovedFarmers" },
+                        onOpenGeneralUsers = { section = "Users" },
+                        onRetryPendingFarmers = { verificationViewModel.loadPendingApplications() },
+                        onRetryApprovedFarmers = { approvedFarmersViewModel.loadFarmers() },
+                        onRetryGeneralUsers = { generalUsersViewModel.loadUsers() },
                         onOpenOrders = onOpenOrders
                     )
                 }
@@ -1445,58 +1505,6 @@ fun AdminScreen(
                         }
                     }
                 }
-                "Users" -> {
-                    item {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                            Column(Modifier.weight(1f)) {
-                                Text(stringResource(R.string.admin_tab_users), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Color(0xFF1E1E1E))
-                                Text(stringResource(R.string.admin_users_count, state.users.size), style = MaterialTheme.typography.bodySmall, color = Color(0xFF666666))
-                            }
-                            Button(
-                                onClick = { showUserDialog = true },
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
-                            ) {
-                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(stringResource(R.string.admin_create_user))
-                            }
-                        }
-                    }
-                    item {
-                        OutlinedTextField(
-                            value = userSearch,
-                            onValueChange = { userSearch = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            placeholder = { Text(stringResource(R.string.admin_search_users), color = Color(0xFFA0A0A0)) },
-                            singleLine = true,
-                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = Color(0xFF666666)) },
-                            shape = RoundedCornerShape(16.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-                                focusedContainerColor = MaterialTheme.colorScheme.surface,
-                                unfocusedContainerColor = MaterialTheme.colorScheme.surface
-                            )
-                        )
-                    }
-                    if (!state.isLoading && filteredUsers.isEmpty()) item {
-                        EmptyStateCard(stringResource(R.string.admin_no_users_title), stringResource(R.string.admin_no_users_hint), Icons.Default.Groups)
-                    }
-                    items(filteredUsers, key = { "user-${it.id}" }) { user ->
-                        AdminUserCard(
-                            user = user,
-                            onChangeRole = {
-                                val nextRole = when (user.role) { "buyer" -> "farmer"; "farmer" -> "admin"; else -> "buyer" }
-                                viewModel.updateUser(user.id, UserUpdateRequest(role = nextRole))
-                            },
-                            onToggleActive = {
-                                if (user.isActive) userToDeactivateId = user.id
-                                else viewModel.updateUser(user.id, UserUpdateRequest(isActive = true))
-                            }
-                        )
-                    }
-                }
                 "Advisory" -> {
                     item {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
@@ -1556,9 +1564,6 @@ fun AdminScreen(
         ArticleEditorDialog(editArticle, onDismiss = { showArticleDialog = false },
             onSave = { title, body, category -> viewModel.saveAdvisory(editArticle?.id, title, body, category); showArticleDialog = false })
     }
-    if (showUserDialog) {
-        UserEditorDialog(onDismiss = { showUserDialog = false }, onSave = { request -> viewModel.createUser(request); showUserDialog = false })
-    }
     categoryToDeleteId?.let { id ->
         val category = state.categories.firstOrNull { it.id == id }
         if (category != null) AlertDialog(
@@ -1590,23 +1595,6 @@ fun AdminScreen(
                 ) { Text(stringResource(R.string.common_delete)) }
             },
             dismissButton = { TextButton(onClick = { articleToDeleteId = null }, enabled = !state.isSaving) { Text(stringResource(R.string.common_cancel)) } },
-            shape = RoundedCornerShape(24.dp)
-        )
-    }
-    userToDeactivateId?.let { id ->
-        val user = state.users.firstOrNull { it.id == id }
-        if (user != null) AlertDialog(
-            onDismissRequest = { if (!state.isSaving) userToDeactivateId = null },
-            title = { Text("Deactivate this account?", fontWeight = FontWeight.Bold) },
-            text = { Text("${user.displayName} will lose access to AgriMarketCloud until an admin activates the account again.") },
-            confirmButton = {
-                Button(
-                    onClick = { viewModel.updateUser(id, UserUpdateRequest(isActive = false)); userToDeactivateId = null },
-                    enabled = !state.isSaving,
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) { Text(stringResource(R.string.admin_deactivate)) }
-            },
-            dismissButton = { TextButton(onClick = { userToDeactivateId = null }, enabled = !state.isSaving) { Text(stringResource(R.string.common_cancel)) } },
             shape = RoundedCornerShape(24.dp)
         )
     }
@@ -1645,9 +1633,20 @@ fun AdminDashboardScreen(
             item {
                 Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(26.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primary)) {
                     Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(stringResource(R.string.admin_insight_verified_sales), color = MaterialTheme.colorScheme.onPrimary.copy(alpha = .86f), style = MaterialTheme.typography.titleMedium)
-                        Text("ETB " + String.format(Locale.US, "%,.2f", data.verifiedPaidValueETB), color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-                        Text(stringResource(R.string.admin_insight_payment_note), color = MaterialTheme.colorScheme.onPrimary.copy(alpha = .8f), style = MaterialTheme.typography.bodySmall)
+                        Text("Completed farmer order value", color = MaterialTheme.colorScheme.onPrimary.copy(alpha = .9f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        val orderValue = state.orderValueSummary
+                        if (orderValue != null) {
+                            Text("ETB " + String.format(Locale.US, "%,.2f", orderValue.completedOrderValueETB), color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+                            Text("Across all farmers · completed order totals only. Payments are arranged directly and aren't verified in SAMA.", color = MaterialTheme.colorScheme.onPrimary.copy(alpha = .8f), style = MaterialTheme.typography.bodySmall)
+                        } else if (state.orderValueError != null) {
+                            Text("Completed order value couldn't be loaded.", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.bodyMedium)
+                            TextButton(onClick = { viewModel.loadAdmin() }, enabled = !state.isLoading) { Text("Try again", color = MaterialTheme.colorScheme.onPrimary) }
+                        } else {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                                Text("Loading completed order totals…", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
                     }
                 }
             }
@@ -1961,9 +1960,41 @@ private fun AdminCalendarCard() {
 }
 
 @Composable
-private fun AdminToolsLanding(summary: DashboardSummary?, onOpenSection: (String) -> Unit, onOpenOrders: () -> Unit) {
+private fun AdminToolsLanding(
+    summary: DashboardSummary?,
+    pendingFarmersState: com.example.agrimarket.viewmodel.AdminFarmerVerificationUiState,
+    approvedFarmersState: com.example.agrimarket.viewmodel.AdminApprovedFarmersUiState,
+    generalUsersState: com.example.agrimarket.viewmodel.AdminGeneralUsersUiState,
+    onOpenSection: (String) -> Unit,
+    onOpenPendingFarmers: () -> Unit,
+    onOpenApprovedFarmers: () -> Unit,
+    onOpenGeneralUsers: () -> Unit,
+    onRetryPendingFarmers: () -> Unit,
+    onRetryApprovedFarmers: () -> Unit,
+    onRetryGeneralUsers: () -> Unit,
+    onOpenOrders: () -> Unit
+) {
     Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
-        AdminToolActionCard(stringResource(R.string.admin_tab_users), stringResource(R.string.admin_users_count, summary?.totalUsers ?: 0), Icons.Default.Groups) { onOpenSection("Users") }
+        PendingFarmerCategoryCard(
+            count = pendingFarmersState.pendingApplications.size,
+            isLoading = pendingFarmersState.isLoading && !pendingFarmersState.hasLoadedPending,
+            error = if (!pendingFarmersState.hasLoadedPending) pendingFarmersState.message else null,
+            onOpen = onOpenPendingFarmers,
+            onRetry = onRetryPendingFarmers
+        )
+        ApprovedFarmerCategoryCard(
+            count = approvedFarmersState.farmers.size,
+            activeCount = approvedFarmersState.farmers.count { it.isActive },
+            isLoading = approvedFarmersState.isLoadingFarmers || !approvedFarmersState.hasLoadedFarmers,
+            error = if (!approvedFarmersState.hasLoadedFarmers) approvedFarmersState.listError else null,
+            onOpen = onOpenApprovedFarmers,
+            onRetry = onRetryApprovedFarmers
+        )
+        GeneralUsersCategoryCard(
+            state = generalUsersState,
+            onOpen = onOpenGeneralUsers,
+            onRetry = onRetryGeneralUsers
+        )
         AdminToolActionCard(stringResource(R.string.admin_tools_products_title), stringResource(R.string.admin_products_count, summary?.totalListings ?: 0), Icons.Default.Inventory2) { onOpenSection("Products") }
         AdminToolActionCard(stringResource(R.string.admin_tab_categories), stringResource(R.string.admin_category_help), Icons.Default.Category) { onOpenSection("Categories") }
         AdminToolActionCard(stringResource(R.string.admin_tab_advisory), stringResource(R.string.admin_tools_advisory_hint), Icons.AutoMirrored.Filled.Article) { onOpenSection("Advisory") }
@@ -2058,65 +2089,109 @@ private fun AdminBreakdownCard(title: String, rows: List<Pair<String, String>>) 
 }
 
 @Composable
-private fun AdminUserCard(user: com.example.agrimarket.data.remote.UserAccount, onChangeRole: () -> Unit, onToggleActive: () -> Unit) {
-    val roleLabel = when (user.role) {
-        "buyer" -> stringResource(R.string.admin_role_buyer)
-        "farmer" -> stringResource(R.string.admin_role_farmer)
-        else -> stringResource(R.string.admin_role_admin)
+private fun PendingFarmerCategoryCard(
+    count: Int,
+    isLoading: Boolean,
+    error: String?,
+    onOpen: () -> Unit,
+    onRetry: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(shape = RoundedCornerShape(13.dp), color = MaterialTheme.colorScheme.surface) {
+                Icon(Icons.Default.PendingActions, contentDescription = null, modifier = Modifier.padding(11.dp), tint = MaterialTheme.colorScheme.primary)
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text("New Farmers / Pending Verification", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    error ?: if (isLoading) "Loading pending applications…" else "$count application${if (count == 1) "" else "s"} waiting for review",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (error != null) TextButton(onClick = onRetry) { Text("Retry loading", color = MaterialTheme.colorScheme.primary) }
+            }
+            if (isLoading) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+            else Text("Review →", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+        }
     }
-    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
-                    Text(user.displayName.firstOrNull()?.uppercase() ?: "?", modifier = Modifier.padding(13.dp),
-                        color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(user.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text(user.email, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.secondaryContainer) {
-                    Text(roleLabel, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium)
-                }
+}
+
+@Composable
+private fun ApprovedFarmerCategoryCard(
+    count: Int,
+    activeCount: Int,
+    isLoading: Boolean,
+    error: String?,
+    onOpen: () -> Unit,
+    onRetry: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(shape = RoundedCornerShape(13.dp), color = MaterialTheme.colorScheme.surface) {
+                Icon(Icons.Default.VerifiedUser, contentDescription = null, modifier = Modifier.padding(11.dp), tint = MaterialTheme.colorScheme.primary)
             }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = if (user.isActive) Color(0xFFE5F6EE) else MaterialTheme.colorScheme.errorContainer
-                ) {
-                    Text(
-                        stringResource(if (user.isActive) R.string.admin_user_active else R.string.admin_user_inactive),
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (user.isActive) Color(0xFF216B4B) else MaterialTheme.colorScheme.onErrorContainer,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text("Approved Farmers", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    error ?: if (isLoading) "Loading approved Farmer accounts…"
+                    else "$count approved · $activeCount active · ${count - activeCount} deactivated",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (error != null) TextButton(onClick = onRetry) { Text("Retry loading") }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(
-                    onClick = onChangeRole,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
-                ) {
-                    Icon(Icons.Default.AdminPanelSettings, null, Modifier.size(17.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.admin_change_role))
-                }
-                OutlinedButton(
-                    onClick = onToggleActive,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = if (user.isActive) MaterialTheme.colorScheme.error else Color(0xFF216B4B)
-                    )
-                ) {
-                    Icon(if (user.isActive) Icons.Default.Close else Icons.Default.Check, null, Modifier.size(17.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(if (user.isActive) R.string.admin_deactivate else R.string.admin_activate))
-                    }
-                }
+            if (isLoading) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+            else Text("Manage →", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+@Composable
+private fun GeneralUsersCategoryCard(
+    state: com.example.agrimarket.viewmodel.AdminGeneralUsersUiState,
+    onOpen: () -> Unit,
+    onRetry: () -> Unit
+) {
+    val buyers = state.users.count { it.role.equals("BUYER", ignoreCase = true) }
+    val experts = state.users.count { it.role.equals("EXPERT", ignoreCase = true) }
+    val active = state.users.count { it.isActive }
+    val subtitle = when {
+        !state.hasLoaded && state.listError != null -> state.listError
+        !state.hasLoaded || state.isLoading -> "Loading general user accounts…"
+        else -> "${state.users.size} users · $buyers Buyers · $experts Experts · $active active"
+    }
+    Card(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Surface(shape = RoundedCornerShape(13.dp), color = MaterialTheme.colorScheme.surface) {
+                Icon(Icons.Default.Groups, contentDescription = null, modifier = Modifier.padding(11.dp), tint = MaterialTheme.colorScheme.primary)
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text("General Users", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = if (state.listError != null && !state.hasLoaded) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                if (!state.hasLoaded && state.listError != null) TextButton(onClick = onRetry) { Text("Retry loading") }
+            }
+            if (state.isLoading || !state.hasLoaded && state.listError == null) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            else Text("Manage →", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -2165,16 +2240,16 @@ private fun ProductEditorDialog(
     onSave: suspend (Product, Uri?) -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    var name by remember(initial?.id) { mutableStateOf(initial?.name.orEmpty()) }
-    var description by remember(initial?.id) { mutableStateOf(initial?.description.orEmpty()) }
-    var price by remember(initial?.id) { mutableStateOf(initial?.priceETB?.toString().orEmpty()) }
-    var quantity by remember(initial?.id) { mutableStateOf(initial?.quantity?.toString().orEmpty()) }
-    var unit by remember(initial?.id) { mutableStateOf(initial?.unit ?: "kg") }
-    var imageUrl by remember(initial?.id) { mutableStateOf(initial?.imageUrl.orEmpty()) }
-    var selectedPhoto by remember(initial?.id) { mutableStateOf<Uri?>(null) }
-    var status by remember(initial?.id) { mutableStateOf(initial?.status ?: "draft") }
-    var categoryId by remember(initial?.id) { mutableStateOf(initial?.categoryId ?: categories.firstOrNull()?.id.orEmpty()) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var name by rememberSaveable(initial?.id) { mutableStateOf(initial?.name.orEmpty()) }
+    var description by rememberSaveable(initial?.id) { mutableStateOf(initial?.description.orEmpty()) }
+    var price by rememberSaveable(initial?.id) { mutableStateOf(initial?.priceETB?.toString().orEmpty()) }
+    var quantity by rememberSaveable(initial?.id) { mutableStateOf(initial?.quantity?.toString().orEmpty()) }
+    var unit by rememberSaveable(initial?.id) { mutableStateOf(initial?.unit ?: "kg") }
+    var imageUrl by rememberSaveable(initial?.id) { mutableStateOf(initial?.imageUrl.orEmpty()) }
+    var selectedPhoto by rememberSaveable(initial?.id) { mutableStateOf<Uri?>(null) }
+    var status by rememberSaveable(initial?.id) { mutableStateOf(initial?.status ?: "draft") }
+    var categoryId by rememberSaveable(initial?.id) { mutableStateOf(initial?.categoryId ?: categories.firstOrNull()?.id.orEmpty()) }
+    var error by rememberSaveable(initial?.id) { mutableStateOf<String?>(null) }
     var isSaving by remember { mutableStateOf(false) }
     val saveFallback = androidx.compose.ui.res.stringResource(R.string.product_photo_upload_error)
     val validationMessage = stringResource(R.string.product_editor_validation)
@@ -2376,63 +2451,6 @@ private fun ArticleEditorDialog(article: AdvisoryArticle?, onDismiss: () -> Unit
                     Spacer(Modifier.width(8.dp))
                     Button(enabled = title.isNotBlank() && category.isNotBlank() && body.isNotBlank(), onClick = { onSave(title.trim(), body.trim(), category.trim()) }, shape = RoundedCornerShape(14.dp)) {
                         Icon(Icons.Default.Check, null, Modifier.size(17.dp)); Spacer(Modifier.width(6.dp)); Text(stringResource(R.string.common_publish))
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun UserEditorDialog(onDismiss: () -> Unit, onSave: (CreateUserRequest) -> Unit) {
-    var name by remember { mutableStateOf("") }
-    var email by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var role by remember { mutableStateOf("buyer") }
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Card(
-            Modifier.fillMaxWidth().padding(horizontal = 18.dp).heightIn(max = 680.dp),
-            shape = RoundedCornerShape(28.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            elevation = CardDefaults.cardElevation(8.dp)
-        ) {
-            Column(Modifier.fillMaxWidth().padding(22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Surface(shape = RoundedCornerShape(15.dp), color = MaterialTheme.colorScheme.primaryContainer) {
-                        Icon(Icons.Default.Person, null, Modifier.padding(12.dp), tint = MaterialTheme.colorScheme.primary)
-                    }
-                    Column {
-                        Text(stringResource(R.string.admin_create_user), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        Text(stringResource(R.string.admin_user_editor_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.common_display_name)) }, singleLine = true, shape = RoundedCornerShape(15.dp))
-                    OutlinedTextField(email, { email = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.common_email)) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), shape = RoundedCornerShape(15.dp))
-                    OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.common_temporary_password)) }, visualTransformation = PasswordVisualTransformation(), singleLine = true, shape = RoundedCornerShape(15.dp))
-                    Text(stringResource(R.string.admin_choose_role), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        listOf("buyer", "farmer", "admin").forEach { option ->
-                            FilterChip(
-                                selected = role == option,
-                                onClick = { role = option },
-                                label = { Text(option.replaceFirstChar { it.uppercase() }) },
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(13.dp)
-                            )
-                        }
-                    }
-                    Surface(shape = RoundedCornerShape(15.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
-                        Text(stringResource(R.string.admin_user_password_hint), Modifier.fillMaxWidth().padding(13.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
-                    }
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) }
-                    Spacer(Modifier.width(8.dp))
-                    Button(enabled = name.isNotBlank() && email.isNotBlank() && password.length >= 8, onClick = {
-                        onSave(CreateUserRequest(email.trim(), password, name.trim(), role))
-                    }, shape = RoundedCornerShape(14.dp)) {
-                        Icon(Icons.Default.Add, null, Modifier.size(17.dp)); Spacer(Modifier.width(6.dp)); Text(stringResource(R.string.common_create))
                     }
                 }
             }

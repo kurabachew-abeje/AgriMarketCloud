@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Smart Agricultural Marketplace</string>
+    <string name="app_name">Smart Agri</string>
     <string name="product_photo_section_title">Product photo</string>
     <string name="product_photo_section_hint">A clear, recent photo helps buyers trust your listing.</string>
     <string name="product_photo_choose_file">Choose from files</string>

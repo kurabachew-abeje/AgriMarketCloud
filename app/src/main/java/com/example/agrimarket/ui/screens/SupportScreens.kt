@@ -113,6 +113,8 @@ fun SupportInboxScreen(
                 }
             }
 
+            state.successMessage?.let { SupportSuccessCard(it) }
+
             if (!isAdmin) {
                 Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
                     Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -191,6 +193,7 @@ fun SupportInboxScreen(
                 OutlinedTextField(subject, { subject = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.support_subject)) }, singleLine = true, enabled = !state.isSending)
                 OutlinedTextField(firstMessage, { firstMessage = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.support_message)) }, minLines = 4, enabled = !state.isSending)
                 state.error?.let { SupportErrorCard(it) }
+                state.successMessage?.let { SupportSuccessCard(it) }
             }
         },
         confirmButton = {
@@ -253,6 +256,12 @@ fun SupportChatScreen(
     LaunchedEffect(state.messages.size) {
         if (state.messages.isNotEmpty()) listState.animateScrollToItem(state.messages.lastIndex)
     }
+    LaunchedEffect(state.successMessage) {
+        if (state.successMessage != null) {
+            delay(5000)
+            viewModel.clearSuccessMessage()
+        }
+    }
 
     Scaffold(containerColor = Color(0xFFF3F8FC)) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
@@ -265,6 +274,7 @@ fun SupportChatScreen(
                     Text(stringResource(if (isAdmin) R.string.admin_support_chat_hint else R.string.support_chat_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+            state.successMessage?.let { SupportSuccessCard(it, Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) }
             if (state.isLoading && state.messages.isEmpty()) {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = SupportBlue) }
             } else {
@@ -340,6 +350,13 @@ private fun SupportEmptyState(modifier: Modifier, title: String, description: St
 private fun SupportErrorCard(error: String, modifier: Modifier = Modifier) {
     Card(modifier.fillMaxWidth(), shape = RoundedCornerShape(15.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFFFEBEE))) {
         Text(error, Modifier.padding(13.dp), color = Color(0xFFB32635), style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun SupportSuccessCard(message: String, modifier: Modifier = Modifier) {
+    Card(modifier.fillMaxWidth(), shape = RoundedCornerShape(15.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFE5F4E9))) {
+        Text(message, Modifier.padding(13.dp), color = Color(0xFF24613B), style = MaterialTheme.typography.bodySmall)
     }
 }
 

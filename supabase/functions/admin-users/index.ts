@@ -70,6 +70,12 @@ Deno.serve(
       if (!["BUYER", "FARMER", "EXPERT", "ADMIN"].includes(role)) {
         throw new ApiError(400, "Select a valid account role.");
       }
+      if (role === "FARMER") {
+        throw new ApiError(
+          409,
+          "Farmer accounts must apply through document verification and receive approval before Farmer access is granted."
+        );
+      }
 
       const { data: authResult, error: createError } = await admin.auth.admin.createUser({
         email,

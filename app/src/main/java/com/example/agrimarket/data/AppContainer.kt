@@ -13,6 +13,9 @@ import com.example.agrimarket.data.repository.SupabaseProductRepository
 import com.example.agrimarket.data.repository.SupabaseCommunicationRepository
 import com.example.agrimarket.data.repository.SupabaseSupportRepository
 import com.example.agrimarket.data.repository.SupabaseFarmerPaymentRepository
+import com.example.agrimarket.data.repository.SupabaseFarmerVerificationRepository
+import com.example.agrimarket.data.repository.SupabaseApprovedFarmerRepository
+import com.example.agrimarket.data.repository.SupabaseGeneralUsersRepository
 import com.example.agrimarket.data.weather.WeatherApiFactory
 import com.example.agrimarket.data.weather.WeatherRepository
 
@@ -39,6 +42,12 @@ object AppContainer {
         private set
     lateinit var farmerPaymentRepository: SupabaseFarmerPaymentRepository
         private set
+    lateinit var farmerVerificationRepository: SupabaseFarmerVerificationRepository
+        private set
+    lateinit var approvedFarmerRepository: SupabaseApprovedFarmerRepository
+        private set
+    lateinit var generalUsersRepository: SupabaseGeneralUsersRepository
+        private set
     lateinit var weatherRepository: WeatherRepository
         private set
     lateinit var weatherLocationStore: WeatherLocationStore
@@ -58,6 +67,9 @@ object AppContainer {
         communicationRepository = SupabaseCommunicationRepository()
         supportRepository = SupabaseSupportRepository()
         farmerPaymentRepository = SupabaseFarmerPaymentRepository()
+        farmerVerificationRepository = SupabaseFarmerVerificationRepository()
+        approvedFarmerRepository = SupabaseApprovedFarmerRepository()
+        generalUsersRepository = SupabaseGeneralUsersRepository()
         weatherLocationStore = WeatherLocationStore(context.applicationContext)
         weatherRepository = WeatherApiFactory.createRepository()
     }

@@ -39,6 +39,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.SubcomposeAsyncImage
+import com.example.agrimarket.ui.components.SmartAgriLogo
 
 val SamaDarkGreen = Color(0xFF0C3823)
 val SamaButtonGreen = Color(0xFF1B7A4C)
@@ -54,31 +55,7 @@ fun OnboardingTopHeader(tagline: String = "Buy • Sell • Grow") {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = SamaGold,
-                modifier = Modifier.size(36.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Default.Eco,
-                        contentDescription = null,
-                        tint = SamaDarkGreen,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-            }
-            Text(
-                text = "AgriMarket",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.ExtraBold,
-                color = SamaDarkGreen
-            )
-        }
+        SmartAgriLogo(modifier = Modifier.width(176.dp).height(38.dp))
 
         Text(
             text = tagline,
@@ -290,7 +267,7 @@ fun OnboardingImageBanner(
                             modifier = Modifier.size(48.dp)
                         )
                         Text(
-                            text = "AgriMarket Platform",
+                        text = "Smart Agri Platform",
                             color = Color.White,
                             fontWeight = FontWeight.Bold,
                             style = MaterialTheme.typography.titleMedium

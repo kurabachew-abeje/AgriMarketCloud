@@ -22,7 +22,7 @@ import androidx.compose.material.icons.automirrored.filled.Article
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Inventory2
-import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -45,6 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.agrimarket.data.remote.MarketplaceOrder
+import com.example.agrimarket.data.remote.OrderValueSummary
 import com.example.agrimarket.viewmodel.ManagementViewModel
 import java.util.Locale
 
@@ -109,6 +110,15 @@ fun FarmerDashboardScreen(
                     }
                 }
             }
+        }
+
+        item {
+            FarmerOrderValueCard(
+                summary = state.orderValueSummary,
+                error = state.orderValueError,
+                isLoading = state.isLoading && state.orderValueSummary == null && state.orderValueError == null,
+                onRetry = { viewModel.loadFarmerDashboard() }
+            )
         }
 
         item {
@@ -186,6 +196,57 @@ fun FarmerDashboardScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 FarmerShortcut("Agricultural advice", "Seasonal guidance", Icons.AutoMirrored.Filled.Article, onOpenAdvisory, Modifier.weight(1f))
                 FarmerShortcut("Local weather", "Check the forecast", Icons.Default.WbSunny, onOpenWeather, Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun FarmerOrderValueCard(
+    summary: OrderValueSummary?,
+    error: String?,
+    isLoading: Boolean,
+    onRetry: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                Surface(shape = CircleShape, color = Color(0xFFE7F2E9), modifier = Modifier.size(38.dp)) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null, tint = FarmerInk, modifier = Modifier.size(20.dp))
+                    }
+                }
+                Text("Completed order value", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = FarmerInk)
+            }
+            when {
+                summary != null -> {
+                    Text(
+                        "ETB ${String.format(Locale.US, "%,.2f", summary.completedOrderValueETB)}",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = FarmerInk
+                    )
+                    Text(
+                        "Completed orders only. Payment is arranged directly with buyers and isn't verified in SAMA.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = FarmerMuted
+                    )
+                }
+                error != null -> {
+                    Text("Completed order value couldn't be loaded.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                    OutlinedButton(onClick = onRetry, enabled = !isLoading) { Text("Try again") }
+                }
+                else -> {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        Text("Loading completed order value…", color = FarmerMuted, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
             }
         }
     }

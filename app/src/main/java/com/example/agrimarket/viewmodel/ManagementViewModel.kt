@@ -13,6 +13,7 @@ import com.example.agrimarket.data.remote.CategoryCount
 import com.example.agrimarket.data.remote.CreateUserRequest
 import com.example.agrimarket.data.remote.DashboardSummary
 import com.example.agrimarket.data.remote.MarketplaceOrder
+import com.example.agrimarket.data.remote.OrderValueSummary
 import com.example.agrimarket.data.remote.TopProduct
 import com.example.agrimarket.data.remote.UserAccount
 import com.example.agrimarket.data.remote.UserUpdateRequest
@@ -41,7 +42,9 @@ data class ManagementUiState(
     val orders: List<MarketplaceOrder> = emptyList(),
     val advisories: List<AdvisoryArticle> = emptyList(),
     val users: List<UserAccount> = emptyList(),
-    val dashboard: DashboardSummary? = null
+    val dashboard: DashboardSummary? = null,
+    val orderValueSummary: OrderValueSummary? = null,
+    val orderValueError: String? = null
 )
 
 class ManagementViewModel(application: Application) : AndroidViewModel(application) {
@@ -77,7 +80,9 @@ class ManagementViewModel(application: Application) : AndroidViewModel(applicati
             message = null,
             isError = false,
             farmerDataError = null,
-            ordersError = null
+            ordersError = null,
+            orderValueSummary = null,
+            orderValueError = null
         )
         try {
             val productList = supabaseProducts.getMyProducts()
@@ -90,13 +95,24 @@ class ManagementViewModel(application: Application) : AndroidViewModel(applicati
             _uiState.value = _uiState.value.copy(message = message, isError = true, farmerDataError = message)
         }
         try {
-            val orderList = supabaseOrders.getFarmerOrders()
-            _uiState.value = _uiState.value.copy(orders = orderList, ordersError = null)
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (exception: Exception) {
-            val message = exception.apiMessage(getApplication<Application>().getString(R.string.management_request_error))
-            _uiState.value = _uiState.value.copy(message = message, isError = true, ordersError = message)
+            try {
+                val orderList = supabaseOrders.getFarmerOrders()
+                _uiState.value = _uiState.value.copy(orders = orderList, ordersError = null)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (exception: Exception) {
+                val message = exception.apiMessage(getApplication<Application>().getString(R.string.management_request_error))
+                _uiState.value = _uiState.value.copy(message = message, isError = true, ordersError = message)
+            }
+            try {
+                val orderValue = supabaseOrders.getFarmerOrderValueSummary()
+                _uiState.value = _uiState.value.copy(orderValueSummary = orderValue, orderValueError = null)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (exception: Exception) {
+                val message = exception.apiMessage(getApplication<Application>().getString(R.string.management_request_error))
+                _uiState.value = _uiState.value.copy(orderValueSummary = null, orderValueError = message)
+            }
         } finally {
             _uiState.value = _uiState.value.copy(isLoading = false)
         }
@@ -127,7 +143,12 @@ class ManagementViewModel(application: Application) : AndroidViewModel(applicati
     fun clearOrdersForAccountChange() {
         ordersLoadJob?.cancel()
         ordersLoadJob = null
-        _uiState.value = _uiState.value.copy(orders = emptyList(), ordersError = null)
+        _uiState.value = _uiState.value.copy(
+            orders = emptyList(),
+            ordersError = null,
+            orderValueSummary = null,
+            orderValueError = null
+        )
     }
 
     fun loadAdvisories(search: String = "") = load {
@@ -135,17 +156,36 @@ class ManagementViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun loadAdmin() = viewModelScope.launch {
-        _uiState.value = _uiState.value.copy(isLoading = true, message = null, isError = false)
+        _uiState.value = _uiState.value.copy(
+            isLoading = true,
+            message = null,
+            isError = false,
+            orderValueSummary = null,
+            orderValueError = null
+        )
         try {
             val categories = async { supabaseCategories.getCategories() }
             val users = async { supabaseAuthRepo.getAllUserProfiles() }
             val products = async { supabaseProducts.getAdminProducts() }
             val orders = async { supabaseOrders.getAdminOrders() }
+            val orderValue = async {
+                try {
+                    Result.success(supabaseOrders.getAdminOrderValueSummary())
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (exception: Exception) {
+                    Result.failure(exception)
+                }
+            }
             val advisories = async { runCatching { supabaseAdvisories.getManageableAdvisories() }.getOrDefault(emptyList()) }
             val loadedCategories = categories.await()
             val loadedUsers = users.await()
             val loadedProducts = products.await()
             val loadedOrders = orders.await()
+            val loadedOrderValue = orderValue.await()
+            val orderValueError = loadedOrderValue.exceptionOrNull()?.apiMessage(
+                getApplication<Application>().getString(R.string.management_request_error)
+            )
             _uiState.value = _uiState.value.copy(
                 isLoading = false,
                 dashboard = buildDashboard(loadedUsers, loadedCategories, loadedProducts, loadedOrders),
@@ -153,12 +193,15 @@ class ManagementViewModel(application: Application) : AndroidViewModel(applicati
                 products = loadedProducts,
                 orders = loadedOrders,
                 users = loadedUsers,
-                advisories = advisories.await()
+                advisories = advisories.await(),
+                orderValueSummary = loadedOrderValue.getOrNull(),
+                orderValueError = orderValueError
             )
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (exception: Exception) {
             showError(exception)
+            _uiState.value = _uiState.value.copy(orderValueError = _uiState.value.message)
         }
     }
 
@@ -201,7 +244,7 @@ class ManagementViewModel(application: Application) : AndroidViewModel(applicati
         val farmerMediated = order?.paymentStatus?.equals("manual_unverified", ignoreCase = true) == true
         val successMessage = when {
             action == "accepted" && farmerMediated -> "Order request accepted. Arrange payment and delivery directly with the buyer."
-            action == "completed" && farmerMediated -> "Order marked complete. The app has not verified payment."
+            action == "completed" && farmerMediated -> "Order marked fulfilled. SAMA records the completed order value, but does not verify payment."
             action == "rejected" && farmerMediated -> "Request declined and reserved stock restored."
             action == "accepted" && demo -> "Demo order accepted. No payment was taken."
             action == "completed" && demo -> "Demo order completed. No payment was taken."

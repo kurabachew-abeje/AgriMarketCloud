@@ -109,6 +109,21 @@ fun FarmerMediatedCartScreen(
                                 }
                             }
                         }
+                        cartViewModel.message?.let { feedback ->
+                            item(key = "cart_feedback") {
+                                Card(
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = CardDefaults.cardColors(containerColor = Color(0xFFE7F4EA))
+                                ) {
+                                    Text(
+                                        feedback,
+                                        Modifier.fillMaxWidth().padding(14.dp),
+                                        color = Color(0xFF245D3D),
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                }
+                            }
+                        }
                         items(sortedItems, key = { "product_" + it.product.id }) { item ->
                             val farmerId = item.product.sellerId
                             val contact = cartViewModel.farmerContacts[farmerId]
@@ -116,11 +131,14 @@ fun FarmerMediatedCartScreen(
                                 farmerId = farmerId,
                                 cartItem = item,
                                 contact = contact,
+                                contactError = cartViewModel.farmerContactErrors[farmerId],
+                                isLoadingContact = cartViewModel.loadingFarmerContactIds[farmerId] == true,
                                 cartViewModel = cartViewModel,
                                 isBuyer = isBuyer && userRole.equals("buyer", true),
                                 userRole = userRole,
                                 onSignInClick = onSignInClick,
                                 onOpenConversation = onOpenConversation,
+                                onRetryFarmerContact = { cartViewModel.retryFarmerContact(farmerId) },
                                 onRemove = { removeId = it }
                             )
                         }
@@ -129,28 +147,13 @@ fun FarmerMediatedCartScreen(
                     val orphaned = cartViewModel.pendingOrderRequests.keys.filterNot { productId -> sortedItems.any { it.product.id == productId } }
                     items(orphaned, key = { "pending_" + it }) { productId ->
                         val pending = cartViewModel.pendingOrderRequests[productId]
-                        val farmerName = pending?.farmerId?.let { cartViewModel.farmerContacts[it]?.displayName }.orEmpty().ifBlank { "the farmer" }
-                        Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF8E1))) {
-                            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(
-                                    if (pending?.conversationId.isNullOrBlank()) "Earlier product request needs confirmation"
-                                    else "Your order request is ready",
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF795548)
-                                )
-                                Text(
-                                    if (pending?.conversationId.isNullOrBlank()) {
-                                        "Retry this product's request with $farmerName. It uses the same request ID, so it will not create a duplicate order."
-                                    } else {
-                                        "Your request has already been created. Open the conversation with $farmerName to continue."
-                                    },
-                                    color = Color(0xFF5D4037)
-                                )
-                                OutlinedButton(
-                                    onClick = { cartViewModel.retryFarmerOrderRequest(productId, onOpenConversation) },
-                                    enabled = !cartViewModel.isSubmitting
-                                ) { Text("Send Request and Message") }
-                            }
+                        if (pending != null) {
+                            BuyerOrderTrackingCard(
+                                productId = productId,
+                                request = pending,
+                                cartViewModel = cartViewModel,
+                                onOpenConversation = onOpenConversation
+                            )
                         }
                     }
                 }
@@ -182,11 +185,14 @@ private fun FarmerCartRequestCard(
     farmerId: String,
     cartItem: CartItem,
     contact: FarmerCartContactDto?,
+    contactError: String?,
+    isLoadingContact: Boolean,
     cartViewModel: CartViewModel,
     isBuyer: Boolean,
     userRole: String?,
     onSignInClick: () -> Unit,
     onOpenConversation: (String) -> Unit,
+    onRetryFarmerContact: () -> Unit,
     onRemove: (String) -> Unit
 ) {
     val subtotal = cartItem.product.priceETB * cartItem.quantity
@@ -209,18 +215,54 @@ private fun FarmerCartRequestCard(
             Surface(shape = RoundedCornerShape(18.dp), color = Color(0xFFF3F7FA)) {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text("Payment & contact", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = RequestBuyerBlue)
-                    Text("Email: " + (contact?.email?.ifBlank { null } ?: "Ask the farmer in chat"), style = MaterialTheme.typography.bodySmall)
-                    Text("Phone: " + (contact?.contactPhone?.ifBlank { null } ?: "Not provided"), style = MaterialTheme.typography.bodySmall)
-                    Text("Telebirr: " + (contact?.telebirrNumber?.ifBlank { null } ?: "Not provided"), style = MaterialTheme.typography.bodySmall)
-                    val cbe = listOfNotNull(contact?.cbeAccountName?.takeIf(String::isNotBlank), contact?.cbeAccountNumber?.takeIf(String::isNotBlank)).joinToString(" · ").ifBlank { "Not provided" }
-                    Text("CBE: " + cbe, style = MaterialTheme.typography.bodySmall)
-                    val address = listOfNotNull(
-                        contact?.addressCity?.takeIf(String::isNotBlank),
-                        contact?.addressZone?.takeIf(String::isNotBlank),
-                        contact?.addressRegion?.takeIf(String::isNotBlank),
-                        contact?.addressCountry?.takeIf(String::isNotBlank)
-                    ).joinToString(", ").ifBlank { "Not provided" }
-                    Text("Address: $address", style = MaterialTheme.typography.bodySmall)
+                    when {
+                        contactError != null -> {
+                            Text(contactError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                            OutlinedButton(onClick = onRetryFarmerContact, enabled = !isLoadingContact) {
+                                Text(if (isLoadingContact) "Loading…" else "Retry farmer details")
+                            }
+                        }
+                        isLoadingContact -> {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = RequestBuyerBlue)
+                                Text("Loading farmer details…", style = MaterialTheme.typography.bodySmall, color = Color(0xFF666666))
+                            }
+                        }
+                        contact == null -> {
+                            Text("Farmer details are unavailable right now.", style = MaterialTheme.typography.bodySmall, color = Color(0xFF666666))
+                            if (farmerId.isNotBlank()) {
+                                OutlinedButton(onClick = onRetryFarmerContact) { Text("Retry farmer details") }
+                            }
+                        }
+                        else -> {
+                            val hasAnyDetails = listOf(
+                                contact.email,
+                                contact.contactPhone,
+                                contact.telebirrNumber,
+                                contact.cbeAccountName,
+                                contact.cbeAccountNumber,
+                                contact.addressCity,
+                                contact.addressZone,
+                                contact.addressRegion
+                            ).any(String::isNotBlank)
+                            if (!hasAnyDetails) {
+                                Text("This farmer has not added contact or payment details yet. Ask them in chat.", style = MaterialTheme.typography.bodySmall)
+                            } else {
+                                Text("Email: " + (contact.email.ifBlank { "Ask the farmer in chat" }), style = MaterialTheme.typography.bodySmall)
+                                Text("Phone: " + contact.contactPhone.ifBlank { "Not provided" }, style = MaterialTheme.typography.bodySmall)
+                                Text("Telebirr: " + contact.telebirrNumber.ifBlank { "Not provided" }, style = MaterialTheme.typography.bodySmall)
+                                val cbe = listOfNotNull(contact.cbeAccountName.takeIf(String::isNotBlank), contact.cbeAccountNumber.takeIf(String::isNotBlank)).joinToString(" · ").ifBlank { "Not provided" }
+                                Text("CBE: $cbe", style = MaterialTheme.typography.bodySmall)
+                                val address = listOfNotNull(
+                                    contact.addressCity.takeIf(String::isNotBlank),
+                                    contact.addressZone.takeIf(String::isNotBlank),
+                                    contact.addressRegion.takeIf(String::isNotBlank),
+                                    contact.addressCountry.takeIf(String::isNotBlank)
+                                ).joinToString(", ").ifBlank { "Not provided" }
+                                Text("Address: $address", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
                     Text("Payment and delivery are agreed directly with the farmer. The app does not collect or verify payment.", style = MaterialTheme.typography.bodySmall, color = Color(0xFF5D4037))
                 }
             }
@@ -231,24 +273,111 @@ private fun FarmerCartRequestCard(
             }
             if (isBuyer) {
                 val productId = cartItem.product.id
-                val pending = cartViewModel.hasPendingRequest(productId)
-                Button(
-                    onClick = {
-                        if (pending) cartViewModel.retryFarmerOrderRequest(productId, onOpenConversation)
-                        else cartViewModel.submitFarmerOrderRequest(farmerId, productId, onOpenConversation)
-                    },
-                    modifier = Modifier.fillMaxWidth().height(54.dp),
-                    enabled = farmerId.isNotBlank() && !cartViewModel.isSubmitting,
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = RequestBuyerBlue)
-                ) {
-                    if (cartViewModel.isSubmitting) CircularProgressIndicator(Modifier.size(21.dp), color = Color.White, strokeWidth = 2.dp)
-                    else Text("Send Request and Message", fontWeight = FontWeight.Bold)
+                val tracking = cartViewModel.requestForProduct(productId)
+                if (tracking != null) {
+                    BuyerOrderTrackingCard(productId, tracking, cartViewModel, onOpenConversation)
+                } else {
+                    cartViewModel.orderStatusErrors[productId]?.let { error ->
+                        Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Button(
+                        onClick = { cartViewModel.submitFarmerOrderRequest(farmerId, productId, onOpenConversation) },
+                        modifier = Modifier.fillMaxWidth().height(54.dp),
+                        enabled = farmerId.isNotBlank() && !cartViewModel.isSubmitting,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = RequestBuyerBlue)
+                    ) {
+                        if (cartViewModel.isSubmitting) CircularProgressIndicator(Modifier.size(21.dp), color = Color.White, strokeWidth = 2.dp)
+                        else Text("Send Request and Message", fontWeight = FontWeight.Bold)
+                    }
                 }
                 Text("Only ${cartItem.product.name} will be included in this request. The chat opens for this product and its farmer.", style = MaterialTheme.typography.bodySmall, color = Color(0xFF666666))
             } else if (userRole == null) {
                 Button(onClick = onSignInClick, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = RequestBuyerBlue)) {
                     Text("Sign in to send a request")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BuyerOrderTrackingCard(
+    productId: String,
+    request: CartViewModel.PendingFarmerRequest,
+    cartViewModel: CartViewModel,
+    onOpenConversation: (String) -> Unit
+) {
+    val status = request.status?.lowercase()
+    val isTerminal = cartViewModel.isTerminalOrderStatus(status)
+    val statusMessage = when (status) {
+        "pending" -> "Your order request is waiting for the farmer's response. Please wait for confirmation."
+        "accepted" -> "Great news! Your order has been accepted by the farmer. Continue the delivery arrangements and discuss the remaining details directly in the chat."
+        "rejected", "declined" -> "Unfortunately, the farmer has declined your order request. You can explore other products or contact other farmers."
+        "completed" -> "Your order has been marked as completed. Thank you for using our agricultural marketplace!"
+        "cancelled" -> "This order was cancelled. You can explore other products or send a new request."
+        else -> if (request.conversationId.isNullOrBlank()) {
+            "We could not confirm the request yet. Retry safely using the same request ID, or check its status."
+        } else {
+            "Order request submitted successfully. Check the latest status below."
+        }
+    }
+    Card(
+        Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = if (isTerminal) Color(0xFFF3F7FA) else Color(0xFFEAF4FB))
+    ) {
+        Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Text(
+                "Order request · " + request.productName.ifBlank { "${productId.take(8)}…" },
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = RequestBuyerBlue
+            )
+            val farmerLabel = request.farmerName.ifBlank { "Farmer" }
+            Text("With $farmerLabel", style = MaterialTheme.typography.labelMedium, color = Color(0xFF666666))
+            Text(statusMessage, style = MaterialTheme.typography.bodySmall, color = Color(0xFF424242))
+            cartViewModel.orderStatusFeedback[productId]?.let { feedback ->
+                Surface(color = Color(0xFFE8F5E9), shape = RoundedCornerShape(10.dp)) {
+                    Text(
+                        feedback,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 8.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color(0xFF23643A)
+                    )
+                }
+            }
+            cartViewModel.orderStatusErrors[productId]?.let { error ->
+                Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { cartViewModel.checkOrderStatus(productId) },
+                    enabled = cartViewModel.checkingOrderStatusIds[productId] != true,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    if (cartViewModel.checkingOrderStatusIds[productId] == true) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.size(7.dp))
+                        Text("Checking…")
+                    } else Text("Check Status")
+                }
+                if (request.conversationId.isNullOrBlank()) {
+                    Button(
+                        onClick = { cartViewModel.retryFarmerOrderRequest(productId, onOpenConversation) },
+                        enabled = !cartViewModel.isSubmitting && !isTerminal,
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = RequestBuyerBlue)
+                    ) { Text("Retry request") }
+                } else if (status == "accepted" || status == "pending" || status == null) {
+                    Button(
+                        onClick = { cartViewModel.continueOrderChat(productId, onOpenConversation) },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = RequestBuyerBlue)
+                    ) { Text("Continue Chat") }
+                }
+                if (isTerminal) {
+                    TextButton(onClick = { cartViewModel.dismissOrderTracking(productId) }) { Text("OK") }
                 }
             }
         }
