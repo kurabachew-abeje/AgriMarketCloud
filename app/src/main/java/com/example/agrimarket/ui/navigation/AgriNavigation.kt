@@ -182,6 +182,7 @@ fun AgriNavigation() {
     val navController = rememberNavController()
     val authViewModel: AuthViewModel = viewModel()
     val authState by authViewModel.uiState.collectAsState()
+    val farmerRegistrationDraft by authViewModel.farmerRegistrationDraft.collectAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
     val latestAuthState by rememberUpdatedState(authState)
     val cartViewModel: CartViewModel = viewModel()
@@ -199,6 +200,8 @@ fun AgriNavigation() {
     }
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
+    val hasMatchingFarmerRegistrationDraft = farmerRegistrationDraft?.email
+        ?.equals(authState.email, ignoreCase = true) == true
     val destinations = destinationsFor(authState.role, authState.isProfileVerified, authState.accountAccess)
     val isBuyer = authState.isProfileVerified && authState.accountAccess == AccountAccessState.Buyer
     val isFarmer = authState.isProfileVerified && authState.accountAccess == AccountAccessState.ApprovedFarmer &&
@@ -319,7 +322,8 @@ fun AgriNavigation() {
         authState.isAccountStateLoading,
         authState.accountAccess,
         authState.message,
-        currentRoute
+        currentRoute,
+        hasMatchingFarmerRegistrationDraft
     ) {
         val access = authState.accountAccess
         when {
@@ -337,7 +341,18 @@ fun AgriNavigation() {
                 }
             }
             authState.isAuthenticated && authState.isProfileVerified && !authState.isAccountStateLoading &&
-                access is AccountAccessState.FarmerApplicant && currentRoute != "farmerApplicationStatus" -> {
+                access is AccountAccessState.FarmerApplicant &&
+                access.status == com.example.agrimarket.viewmodel.FarmerApplicationStatus.DRAFT &&
+                hasMatchingFarmerRegistrationDraft && currentRoute != "auth" -> {
+                navController.navigate("auth") {
+                    popUpTo(0) { inclusive = true }
+                    launchSingleTop = true
+                }
+            }
+            authState.isAuthenticated && authState.isProfileVerified && !authState.isAccountStateLoading &&
+                access is AccountAccessState.FarmerApplicant &&
+                !(access.status == com.example.agrimarket.viewmodel.FarmerApplicationStatus.DRAFT &&
+                    hasMatchingFarmerRegistrationDraft) && currentRoute != "farmerApplicationStatus" -> {
                 navController.navigate("farmerApplicationStatus") {
                     popUpTo(0) { inclusive = true }
                     launchSingleTop = true

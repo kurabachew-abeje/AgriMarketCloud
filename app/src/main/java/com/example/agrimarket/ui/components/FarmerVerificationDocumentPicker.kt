@@ -41,6 +41,7 @@ import java.util.UUID
 fun FarmerVerificationDocumentPicker(
     document: FarmerVerificationDocument,
     selectedUri: Uri?,
+    previewBytes: ByteArray? = null,
     uploadState: String,
     enabled: Boolean,
     onSelected: (Uri?) -> Unit
@@ -83,6 +84,13 @@ fun FarmerVerificationDocumentPicker(
                         productName = document.title,
                         modifier = Modifier.fillMaxWidth().height(160.dp)
                     )
+                } else if (previewBytes != null) {
+                    coil.compose.SubcomposeAsyncImage(
+                        model = previewBytes,
+                        contentDescription = "Saved ${document.title} preview",
+                        modifier = Modifier.fillMaxWidth().height(160.dp),
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                    )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
@@ -93,7 +101,7 @@ fun FarmerVerificationDocumentPicker(
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Default.AddPhotoAlternate, contentDescription = null)
-                        Text(if (selectedUri == null) "Gallery" else "Replace")
+                        Text(if (selectedUri == null && previewBytes == null) "Gallery" else "Replace")
                     }
                     OutlinedButton(
                         onClick = {
@@ -119,7 +127,7 @@ fun FarmerVerificationDocumentPicker(
                         Text("Camera")
                     }
                 }
-                if (selectedUri != null) {
+                if (selectedUri != null || previewBytes != null) {
                     OutlinedButton(
                         onClick = { onSelected(null); cameraError = false },
                         enabled = enabled,

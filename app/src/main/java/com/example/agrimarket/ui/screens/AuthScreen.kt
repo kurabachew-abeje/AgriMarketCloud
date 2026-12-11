@@ -117,6 +117,7 @@ fun AuthScreen(
     var googleMessage by rememberSaveable { mutableStateOf<String?>(null) }
 
     val uiState by authViewModel.uiState.collectAsState()
+    val farmerDraft by authViewModel.farmerRegistrationDraft.collectAsState()
     LaunchedEffect(uiState.farmerApplicationSubmitted) {
         if (uiState.farmerApplicationSubmitted) {
             // Leave registration as soon as the backend confirms pending review.
@@ -142,6 +143,31 @@ fun AuthScreen(
             if (displayName.isBlank() && uiState.displayName.isNotBlank()) {
                 displayName = uiState.displayName
             }
+        }
+    }
+    LaunchedEffect(farmerDraft?.email, uiState.isAuthenticated, uiState.email, uiState.isFarmerRegistrationActive) {
+        val draft = farmerDraft ?: return@LaunchedEffect
+        if (!uiState.isAuthenticated || uiState.email.equals(draft.email, ignoreCase = true)) {
+            showForm = true
+            isRegistering = true
+            registrationType = "FARMER"
+            if (email.isBlank() || !email.equals(draft.email, ignoreCase = true)) email = draft.email
+            if (displayName.isBlank()) displayName = draft.displayName
+            authViewModel.resumeFarmerRegistrationDraft()
+        }
+    }
+    LaunchedEffect(uiState.isAuthenticated, uiState.isFarmerRegistrationActive, uiState.userId) {
+        if (uiState.isAuthenticated && uiState.isFarmerRegistrationActive) password = ""
+    }
+    LaunchedEffect(uiState.openSignInAfterSignOut) {
+        if (uiState.openSignInAfterSignOut) {
+            showForm = true
+            isRegistering = false
+            registrationType = "FARMER"
+            email = uiState.email.orEmpty()
+            password = ""
+            googleMessage = null
+            authViewModel.consumeOpenSignInAfterSignOut()
         }
     }
     val context = LocalContext.current
@@ -266,19 +292,23 @@ fun AuthScreen(
                         nationalIdFrontUri = nationalIdFrontUri?.let(Uri::parse),
                         onNationalIdFrontChange = {
                             nationalIdFrontUri = it?.toString()
+                            if (it == null) authViewModel.clearFarmerRegistrationDocument(FarmerVerificationDocument.NATIONAL_ID_FRONT)
                             authViewModel.clearFarmerDocumentStatus(FarmerVerificationDocument.NATIONAL_ID_FRONT)
                         },
                         nationalIdBackUri = nationalIdBackUri?.let(Uri::parse),
                         onNationalIdBackChange = {
                             nationalIdBackUri = it?.toString()
+                            if (it == null) authViewModel.clearFarmerRegistrationDocument(FarmerVerificationDocument.NATIONAL_ID_BACK)
                             authViewModel.clearFarmerDocumentStatus(FarmerVerificationDocument.NATIONAL_ID_BACK)
                         },
                         businessLicenseUri = businessLicenseUri?.let(Uri::parse),
                         onBusinessLicenseChange = {
                             businessLicenseUri = it?.toString()
+                            if (it == null) authViewModel.clearFarmerRegistrationDocument(FarmerVerificationDocument.BUSINESS_LICENSE)
                             authViewModel.clearFarmerDocumentStatus(FarmerVerificationDocument.BUSINESS_LICENSE)
                         },
                         farmerDocumentStatuses = uiState.farmerDocumentStatuses,
+                        farmerDocumentPreviews = farmerDraft?.documents?.mapValues { it.value.bytes }.orEmpty(),
                         farmerAccountMayExist = uiState.farmerAccountMayExist,
                         farmerEmailConfirmationRequired = uiState.farmerEmailConfirmationRequired,
                         canContinueFarmerWithoutPassword = uiState.isAuthenticated && uiState.isFarmerRegistrationActive,
@@ -449,6 +479,7 @@ private fun AccountForm(
     businessLicenseUri: Uri?,
     onBusinessLicenseChange: (Uri?) -> Unit,
     farmerDocumentStatuses: Map<String, FarmerDocumentUploadStatus>,
+    farmerDocumentPreviews: Map<FarmerVerificationDocument, ByteArray>,
     farmerAccountMayExist: Boolean,
     farmerEmailConfirmationRequired: Boolean,
     canContinueFarmerWithoutPassword: Boolean,
@@ -462,9 +493,9 @@ private fun AccountForm(
     onRetryFarmerSignUp: () -> Unit
 ) {
     val missingFarmerDocuments = buildList {
-        if (nationalIdFrontUri?.toString().isNullOrBlank()) add("National ID front")
-        if (nationalIdBackUri?.toString().isNullOrBlank()) add("National ID back")
-        if (businessLicenseUri?.toString().isNullOrBlank()) add("renewed business license")
+        if (nationalIdFrontUri == null && farmerDocumentPreviews[FarmerVerificationDocument.NATIONAL_ID_FRONT] == null) add("National ID front")
+        if (nationalIdBackUri == null && farmerDocumentPreviews[FarmerVerificationDocument.NATIONAL_ID_BACK] == null) add("National ID back")
+        if (businessLicenseUri == null && farmerDocumentPreviews[FarmerVerificationDocument.BUSINESS_LICENSE] == null) add("renewed business license")
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -539,7 +570,7 @@ private fun AccountForm(
                                         color = Color(0xFF674A13)
                                     )
                                     Text(
-                                        "The three required documents will upload securely after you sign in. Do not create another account.",
+                                        "The three required photos are saved encrypted on this device and will upload securely after email confirmation. Do not create another account.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = Color(0xFF674A13)
                                     )
@@ -577,31 +608,45 @@ private fun AccountForm(
                     colors = authFieldColors()
                 )
 
-                AuthFieldLabel("Password")
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = onPasswordChange,
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("Enter your password") },
-                    singleLine = true,
-                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-                    trailingIcon = {
-                        IconButton(onClick = onTogglePassword) {
-                            Icon(
-                                imageVector = if (showPassword) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-                                contentDescription = if (showPassword) "Hide password" else "Show password",
-                                tint = Color(0xFF666666)
-                            )
-                        }
-                    },
-                    shape = RoundedCornerShape(13.dp),
-                    colors = authFieldColors()
-                )
-                if (isRegistering) {
+                if (isRegistering && registrationType == "FARMER" && canContinueFarmerWithoutPassword) {
+                    Text(
+                        "Your email is confirmed and this account is securely signed in. You do not need to enter or save your password again.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SamaButtonGreen
+                    )
+                } else {
+                    AuthFieldLabel("Password")
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = onPasswordChange,
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("Enter your password") },
+                        singleLine = true,
+                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                        trailingIcon = {
+                            IconButton(onClick = onTogglePassword) {
+                                Icon(
+                                    imageVector = if (showPassword) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                    contentDescription = if (showPassword) "Hide password" else "Show password",
+                                    tint = Color(0xFF666666)
+                                )
+                            }
+                        },
+                        shape = RoundedCornerShape(13.dp),
+                        colors = authFieldColors()
+                    )
+                }
+                if (isRegistering && !(registrationType == "FARMER" && canContinueFarmerWithoutPassword)) {
                     Text("Use at least 8 characters.", style = MaterialTheme.typography.bodySmall, color = Color(0xFF747A74))
                     if (registrationType == "BUYER") {
                         Text("Buyer accounts can browse products, place requests, and contact farmers.", style = MaterialTheme.typography.bodySmall, color = Color(0xFF747A74))
+                    } else if (farmerAccountMayExist) {
+                        Text(
+                            "For your security, SAMA never saves passwords. If the confirmation link did not sign you in, enter the same password you used to create this account.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF747A74)
+                        )
                     }
                 }
 
@@ -610,6 +655,7 @@ private fun AccountForm(
                         FarmerVerificationDocumentPicker(
                             document = FarmerVerificationDocument.NATIONAL_ID_FRONT,
                             selectedUri = nationalIdFrontUri,
+                            previewBytes = farmerDocumentPreviews[FarmerVerificationDocument.NATIONAL_ID_FRONT],
                             uploadState = farmerDocumentStatuses[FarmerVerificationDocument.NATIONAL_ID_FRONT.objectName]?.name.orEmpty(),
                             enabled = !isLoading,
                             onSelected = onNationalIdFrontChange
@@ -617,6 +663,7 @@ private fun AccountForm(
                         FarmerVerificationDocumentPicker(
                             document = FarmerVerificationDocument.NATIONAL_ID_BACK,
                             selectedUri = nationalIdBackUri,
+                            previewBytes = farmerDocumentPreviews[FarmerVerificationDocument.NATIONAL_ID_BACK],
                             uploadState = farmerDocumentStatuses[FarmerVerificationDocument.NATIONAL_ID_BACK.objectName]?.name.orEmpty(),
                             enabled = !isLoading,
                             onSelected = onNationalIdBackChange
@@ -624,6 +671,7 @@ private fun AccountForm(
                         FarmerVerificationDocumentPicker(
                             document = FarmerVerificationDocument.BUSINESS_LICENSE,
                             selectedUri = businessLicenseUri,
+                            previewBytes = farmerDocumentPreviews[FarmerVerificationDocument.BUSINESS_LICENSE],
                             uploadState = farmerDocumentStatuses[FarmerVerificationDocument.BUSINESS_LICENSE.objectName]?.name.orEmpty(),
                             enabled = !isLoading,
                             onSelected = onBusinessLicenseChange

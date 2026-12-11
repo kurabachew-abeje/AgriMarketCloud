@@ -6,6 +6,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.agrimarket.R
 import com.example.agrimarket.data.AppContainer
+import com.example.agrimarket.data.FarmerRegistrationDraft
+import com.example.agrimarket.data.FarmerRegistrationDraftStore
 import com.example.agrimarket.data.readFarmerVerificationImage
 import com.example.agrimarket.data.remote.SessionUser
 import com.example.agrimarket.data.remote.supabase.FarmerVerificationDocument
@@ -48,14 +50,18 @@ data class AuthUiState(
     val farmerEmailConfirmationRequired: Boolean = false,
     val farmerApplicationSubmitted: Boolean = false,
     val farmerSubmissionId: String? = null,
-    val farmerDocumentStatuses: Map<String, FarmerDocumentUploadStatus> = emptyMap()
+    val farmerDocumentStatuses: Map<String, FarmerDocumentUploadStatus> = emptyMap(),
+    val openSignInAfterSignOut: Boolean = false
 )
 
 class AuthViewModel(application: Application) : AndroidViewModel(application) {
     private val supabaseAuthRepo = AppContainer.supabaseAuthRepository
+    private val farmerRegistrationDraftStore = FarmerRegistrationDraftStore(application)
     private val farmerLifecyclePrefs = application.getSharedPreferences("farmer_lifecycle", Application.MODE_PRIVATE)
     private val _uiState = MutableStateFlow(AuthUiState(isLoading = true))
     val uiState: StateFlow<AuthUiState> = _uiState.asStateFlow()
+    private val _farmerRegistrationDraft = MutableStateFlow<FarmerRegistrationDraft?>(null)
+    val farmerRegistrationDraft: StateFlow<FarmerRegistrationDraft?> = _farmerRegistrationDraft.asStateFlow()
 
     @Volatile
     private var isRestoringSession = false
@@ -73,7 +79,12 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
-        refreshAuthState()
+        viewModelScope.launch {
+            _farmerRegistrationDraft.value = withContext(Dispatchers.IO) {
+                runCatching { farmerRegistrationDraftStore.load() }.getOrNull()
+            }
+            refreshAuthState()
+        }
     }
 
     /** Exchanges the Farmer signup PKCE callback for an authenticated app session. */
@@ -169,7 +180,42 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
     fun continueAfterFarmerApproval() {
         val userId = _uiState.value.userId ?: return
         farmerLifecyclePrefs.edit().putBoolean(approvalPromptKey(userId), true).apply()
-        signOut()
+        signOut(openSignInAfterSignOut = true)
+    }
+
+    /** Restores the safe, local Farmer draft without restoring or persisting a password. */
+    fun resumeFarmerRegistrationDraft() {
+        val draft = _farmerRegistrationDraft.value ?: return
+        val current = _uiState.value
+        if (current.isAuthenticated && !current.email.equals(draft.email, ignoreCase = true)) return
+        _uiState.value = current.copy(
+            isFarmerRegistrationActive = true,
+            farmerAccountMayExist = true,
+            farmerEmailConfirmationRequired = !current.isAuthenticated,
+            email = current.email ?: draft.email,
+            displayName = current.displayName.ifBlank { draft.displayName },
+            message = current.message ?: if (current.isAuthenticated) {
+                "Your email is confirmed. Your saved documents are ready; continue to submit your Farmer application."
+            } else {
+                "Your Farmer application details and encrypted photos are saved on this device. Confirm your email, then return here to continue."
+            },
+            isError = false
+        )
+    }
+
+    fun clearFarmerRegistrationDocument(document: FarmerVerificationDocument) {
+        val current = _farmerRegistrationDraft.value ?: return
+        runCatching { farmerRegistrationDraftStore.remove(document) }.onFailure {
+            showError("The saved ${document.title.lowercase()} could not be removed. Try again.")
+            return
+        }
+        _farmerRegistrationDraft.value = current.copy(documents = current.documents - document)
+    }
+
+    fun consumeOpenSignInAfterSignOut() {
+        if (_uiState.value.openSignInAfterSignOut) {
+            _uiState.value = _uiState.value.copy(openSignInAfterSignOut = false)
+        }
     }
 
     fun register(email: String, password: String, displayName: String) {
@@ -267,20 +313,22 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         if (password.length < 8 && !continuingAuthenticatedAccount) {
             showError(getApplication<Application>().getString(R.string.auth_password_too_short)); return
         }
-        if (FarmerVerificationDocument.entries.any { documentUris[it].isNullOrBlank() }) {
-            showError("Select the National ID front, National ID back, and renewed business license images."); return
-        }
-
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, message = null, isError = false)
             val uploads = try {
+                val savedDraft = _farmerRegistrationDraft.value ?: withContext(Dispatchers.IO) {
+                    farmerRegistrationDraftStore.load()
+                }
+                val matchingDraft = savedDraft?.takeIf { it.email.equals(cleanEmail, ignoreCase = true) }
                 withContext(Dispatchers.IO) {
                     FarmerVerificationDocument.entries.map { document ->
-                        readFarmerVerificationImage(
-                            getApplication<Application>(),
-                            document,
-                            documentUris.getValue(document)
-                        )
+                        val selectedUri = documentUris[document].orEmpty()
+                        if (selectedUri.isNotBlank()) {
+                            readFarmerVerificationImage(getApplication<Application>(), document, selectedUri)
+                        } else {
+                            matchingDraft?.documents?.get(document)
+                                ?: throw IllegalStateException("Select or restore ${document.title} before continuing.")
+                        }
                     }
                 }
             } catch (cancellation: CancellationException) {
@@ -289,6 +337,23 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
                     message = exception.apiMessage("Check each selected image and try again."),
+                    isError = true
+                )
+                return@launch
+            }
+
+            val registrationDraft = FarmerRegistrationDraft(
+                displayName = cleanName,
+                email = cleanEmail,
+                documents = uploads.associateBy { it.document }
+            )
+            try {
+                withContext(Dispatchers.IO) { farmerRegistrationDraftStore.save(registrationDraft) }
+                _farmerRegistrationDraft.value = registrationDraft
+            } catch (exception: Exception) {
+                _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    message = exception.apiMessage("Your documents could not be saved securely for recovery. Nothing was submitted; try again."),
                     isError = true
                 )
                 return@launch
@@ -462,6 +527,7 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                     if ((_uiState.value.accountAccess as? AccountAccessState.FarmerApplicant)?.status ==
                         FarmerApplicationStatus.PENDING_REVIEW
                     ) {
+                        clearFarmerRegistrationDraft()
                         _uiState.value = _uiState.value.copy(
                             isLoading = false,
                             isFarmerRegistrationActive = false,
@@ -721,8 +787,9 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun signOut() {
+    fun signOut(openSignInAfterSignOut: Boolean = false) {
         invalidateAccountResolution()
+        val previous = _uiState.value
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, message = null, isError = false)
             try {
@@ -731,7 +798,16 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                     AppContainer.communicationRepository.removeToken(token)
                 }
                 supabaseAuthRepo.signOut()
-                _uiState.value = AuthUiState(message = getApplication<Application>().getString(R.string.auth_signed_out))
+                _uiState.value = AuthUiState(
+                    email = previous.email.takeIf { openSignInAfterSignOut },
+                    displayName = previous.displayName.takeIf { openSignInAfterSignOut }.orEmpty(),
+                    message = if (openSignInAfterSignOut) {
+                        "Your Farmer application is approved. Sign in with the same account to continue."
+                    } else {
+                        getApplication<Application>().getString(R.string.auth_signed_out)
+                    },
+                    openSignInAfterSignOut = openSignInAfterSignOut
+                )
             } catch (exception: Exception) {
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
@@ -916,6 +992,7 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
             user,
             message = "Your Farmer application was submitted successfully and is awaiting Admin review. Farmer marketplace access is available after approval."
         )
+        clearFarmerRegistrationDraft()
         _uiState.value = _uiState.value.copy(
             isFarmerRegistrationActive = false,
             farmerAccountMayExist = true,
@@ -926,6 +1003,11 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
             },
             isError = false
         )
+    }
+
+    private suspend fun clearFarmerRegistrationDraft() {
+        runCatching { withContext(Dispatchers.IO) { farmerRegistrationDraftStore.clear() } }
+        _farmerRegistrationDraft.value = null
     }
 
     private suspend fun resolveAuthenticatedUser(
