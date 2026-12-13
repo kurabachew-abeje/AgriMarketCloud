@@ -14,12 +14,6 @@ if (localPropertiesFile.exists()) {
         localProperties.load(stream)
     }
 }
-val apiBaseUrlValue = localProperties.getProperty(
-    "agri.apiBaseUrl",
-    "http://10.0.2.2/agrimarket/"
-).trim()
-val apiBaseUrl = if (apiBaseUrlValue.endsWith("/")) apiBaseUrlValue else "$apiBaseUrlValue/"
-
 val supabaseUrlValue = localProperties.getProperty("supabase.url", "").trim()
 val supabasePublishableKeyValue = localProperties.getProperty("supabase.publishableKey", "").trim()
 val googleWebClientIdValue = localProperties.getProperty("google.webClientId", "").trim()
@@ -36,7 +30,6 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "1.0"
-        buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
         buildConfigField("String", "SUPABASE_URL", "\"$supabaseUrlValue\"")
         buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", "\"$supabasePublishableKeyValue\"")
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientIdValue\"")

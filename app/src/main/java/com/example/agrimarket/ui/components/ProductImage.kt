@@ -1,7 +1,6 @@
 
 package com.example.agrimarket.ui.components
 
-import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,7 +23,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.size
-import com.example.agrimarket.BuildConfig
 import com.example.agrimarket.R
 import coil.compose.SubcomposeAsyncImage
 
@@ -34,13 +32,6 @@ fun ProductImage(
     productName: String,
     modifier: Modifier = Modifier
 ) {
-    val resolvedImage = remember(imageUrl) {
-        if (imageUrl.isBlank() || !Uri.parse(imageUrl).scheme.isNullOrBlank()) {
-            imageUrl
-        } else {
-            BuildConfig.API_BASE_URL.trimEnd('/') + "/" + imageUrl.trimStart('/')
-        }
-    }
     var imageFailed by remember(imageUrl) {
         mutableStateOf(imageUrl.isBlank())
     }
@@ -55,7 +46,7 @@ fun ProductImage(
             PlaceholderContent()
         } else {
             SubcomposeAsyncImage(
-                model = resolvedImage,
+                model = imageUrl,
                 contentDescription = productName,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
