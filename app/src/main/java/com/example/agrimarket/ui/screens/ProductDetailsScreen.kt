@@ -288,24 +288,6 @@ fun ProductDetailsScreen(
                     Text(stringResource(R.string.product_add_to_cart), fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 }
 
-                cartViewModel.message?.let { message ->
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (message == stringResource(R.string.cart_added_message)) Color(0xFFE8F5E9) else Color(0xFFFDE8E8)
-                        )
-                    ) {
-                        Text(
-                            text = message,
-                            modifier = Modifier.padding(14.dp),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (message == stringResource(R.string.cart_added_message)) Color(0xFF2E7D32) else Color(0xFFC62828),
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                }
-
                 Spacer(modifier = Modifier.height(12.dp))
             }
         }

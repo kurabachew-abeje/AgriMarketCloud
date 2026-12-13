@@ -13,7 +13,6 @@ import com.example.agrimarket.data.remote.SessionUser
 import com.example.agrimarket.data.remote.supabase.FarmerVerificationDocument
 import com.example.agrimarket.data.remote.supabase.FarmerVerificationDocumentUpload
 import com.example.agrimarket.data.remote.supabase.SupabaseAuthRedirect
-import com.example.agrimarket.data.remote.supabase.SupabaseClientConfig
 import com.example.agrimarket.data.remote.supabase.supabaseClient
 import com.example.agrimarket.data.remote.apiMessage
 import com.example.agrimarket.data.repository.RegistrationResult
@@ -45,6 +44,10 @@ data class AuthUiState(
     val message: String? = null,
     val isError: Boolean = false,
     val isSavingProfile: Boolean = false,
+    val isChangingPassword: Boolean = false,
+    val passwordChangeMessage: String? = null,
+    val passwordChangeIsError: Boolean = false,
+    val passwordChangeSucceeded: Boolean = false,
     val isFarmerRegistrationActive: Boolean = false,
     val farmerAccountMayExist: Boolean = false,
     val farmerEmailConfirmationRequired: Boolean = false,
@@ -92,18 +95,28 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         val callback = uri ?: return
         if (callback.scheme != SupabaseAuthRedirect.SCHEME || callback.host != SupabaseAuthRedirect.HOST) return
 
-        val callbackError = callback.getQueryParameter("error_description")
-            ?: callback.getQueryParameter("error")
+        val callbackError = listOfNotNull(
+            callback.getQueryParameter("error_description"),
+            callback.getQueryParameter("error_code"),
+            callback.getQueryParameter("error")
+        ).joinToString(" ").takeIf(String::isNotBlank)
         val code = callback.getQueryParameter("code")
         if (code.isNullOrBlank()) {
             if (!callbackError.isNullOrBlank()) {
+                val safeConfirmationMessage = when {
+                    callbackError.contains("otp_expired", ignoreCase = true) ||
+                        callbackError.contains("otp_invalid", ignoreCase = true) ||
+                        callbackError.contains("expired", ignoreCase = true) ->
+                        "This confirmation link has expired or was already used. Request a new email and open the latest link."
+                    else -> "We couldn't confirm this email link. Request a fresh confirmation email and try again."
+                }
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
                     isAccountStateLoading = false,
                     isFarmerRegistrationActive = true,
                     farmerAccountMayExist = true,
                     farmerEmailConfirmationRequired = true,
-                    message = "Email confirmation could not be completed. ${callbackError.take(180)}. Return to the app and try the confirmation link again.",
+                    message = safeConfirmationMessage,
                     isError = true
                 )
             }
@@ -252,7 +265,7 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                             isLoading = false,
                             isAuthenticated = false,
                             isProfileVerified = false,
-                            message = "Registration successful! Please check your email (${result.email}) to confirm your account before signing in.",
+                            message = "Your sign-up request was received for ${result.email}. Check that inbox for a confirmation link. You can sign in after you confirm your email.",
                             isError = false
                         )
                     }
@@ -261,7 +274,7 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                             isLoading = false,
                             isAuthenticated = false,
                             isProfileVerified = false,
-                            message = "Network or server is temporarily unavailable. Please try again.",
+                            message = "We couldn't reach SAMA right now. Check your connection and try again.",
                             isError = true
                         )
                     }
@@ -396,7 +409,10 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                             RegistrationResult.Authenticated(supabaseAuthRepo.signIn(cleanEmail, password))
                         } catch (signInException: Exception) {
                             if (signInException is CancellationException) throw signInException
-                            val signInMessage = signInException.apiMessage("Sign in with the existing account to continue.")
+                            val signInMessage = signInException.apiMessage(
+                                fallback = "Sign in with the existing account to continue.",
+                                invalidCredentialsMessage = "Email or password is incorrect. Check your details and try again."
+                            )
                             if (signInMessage.requiresEmailConfirmation()) {
                                 _uiState.value = _uiState.value.copy(
                                     isLoading = false,
@@ -409,8 +425,9 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                                 return@launch
                             }
                             throw IllegalStateException(
-                                "An account with this email already exists. Enter its password to continue; a second account was not created.",
-                                signInException
+                                if (signInMessage.contains("email or password is incorrect", ignoreCase = true)) {
+                                    "An account with this email already exists, but that password doesn't match. Enter the password chosen during registration to continue this Farmer application."
+                                } else signInMessage
                             )
                         }
                     }
@@ -422,7 +439,7 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                                 isFarmerRegistrationActive = true,
                                 farmerAccountMayExist = true,
                                 farmerEmailConfirmationRequired = true,
-                                message = "Your account was created, but the Farmer application has not been submitted for review yet. Open the confirmation email sent to ${result.email}; its link should return to SAMA and sign in securely. Then continue this application—do not register again.",
+                                message = "Your sign-up request was received, but your Farmer application has not been submitted for review yet. Check ${result.email} for a confirmation link, then return to SAMA to continue with this account.",
                                 isError = false
                             )
                             return@launch
@@ -551,7 +568,7 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                     message = when {
                         requiresEmailConfirmation -> "Confirm your email first. The link should return to SAMA; if it does not, return here and continue with this same account. No second account will be created."
                         duplicateEmail -> "An account with this email already exists. Continue with that same account to submit the Farmer application; a second account was not created."
-                        resumeExistingAccount && (message.contains("invalid_credentials", ignoreCase = true) || message.contains("invalid credentials", ignoreCase = true)) -> "Email confirmation verifies the address but does not sign you in. Supabase rejected this password; re-enter the exact password used at registration, and keep using this same account."
+                        resumeExistingAccount && message.contains("email or password is incorrect", ignoreCase = true) -> "Your email is confirmed, but you're not signed in yet. Enter the same password you chose during registration to continue this Farmer application."
                         else -> message
                     },
                     isError = !duplicateEmail && !requiresEmailConfirmation
@@ -740,19 +757,16 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                     message = getApplication<Application>().getString(R.string.auth_signed_in)
                 )
             } catch (exception: Exception) {
-                val backendMessage = exception.apiMessage(getApplication<Application>().getString(R.string.auth_error))
-                val invalidCredentials = backendMessage.contains("invalid_credentials", ignoreCase = true) ||
-                    backendMessage.contains("invalid credentials", ignoreCase = true) ||
-                    backendMessage.contains("invalid login credentials", ignoreCase = true)
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
                     isAuthenticated = false,
                     isProfileVerified = false,
                     isAccountStateLoading = false,
                     accountAccess = null,
-                    message = if (invalidCredentials) {
-                        "This app is connected to Supabase project ${SupabaseClientConfig.projectReference}, and that project rejected these credentials. Check that the emulator uses the same project as your phone, then enter the exact password for this account."
-                    } else backendMessage,
+                    message = exception.apiMessage(
+                        fallback = getApplication<Application>().getString(R.string.auth_error),
+                        invalidCredentialsMessage = "Email or password is incorrect. Check your details and try again."
+                    ),
                     isError = true
                 )
             }
@@ -820,6 +834,10 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearMessage() {
         _uiState.value = _uiState.value.copy(message = null, isError = false)
+    }
+
+    fun reportAuthenticationError(message: String) {
+        showError(message)
     }
 
     fun refreshAuthState() {
@@ -959,6 +977,67 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
+    }
+
+    fun changePassword(newPassword: String) {
+        if (_uiState.value.isChangingPassword) return
+        val current = _uiState.value
+        if (!current.isAuthenticated || current.userId.isNullOrBlank()) {
+            _uiState.value = current.copy(
+                passwordChangeMessage = "Sign in again before changing your password.",
+                passwordChangeIsError = true,
+                passwordChangeSucceeded = false
+            )
+            return
+        }
+        if (newPassword.length < 8 || newPassword.toByteArray(Charsets.UTF_8).size > 72) {
+            _uiState.value = current.copy(
+                passwordChangeMessage = if (newPassword.length < 8) {
+                    "Use a password with at least 8 characters."
+                } else {
+                    "Password is too long. Choose a shorter password."
+                },
+                passwordChangeIsError = true,
+                passwordChangeSucceeded = false
+            )
+            return
+        }
+
+        _uiState.value = current.copy(
+            isChangingPassword = true,
+            passwordChangeMessage = null,
+            passwordChangeIsError = false,
+            passwordChangeSucceeded = false
+        )
+        viewModelScope.launch {
+            try {
+                supabaseAuthRepo.changePassword(newPassword)
+                _uiState.value = _uiState.value.copy(
+                    isChangingPassword = false,
+                    passwordChangeMessage = "Password changed. Use your new password next time you sign in.",
+                    passwordChangeIsError = false,
+                    passwordChangeSucceeded = true
+                )
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (exception: Exception) {
+                _uiState.value = _uiState.value.copy(
+                    isChangingPassword = false,
+                    passwordChangeMessage = exception.apiMessage("Password could not be changed. Check your connection and try again."),
+                    passwordChangeIsError = true,
+                    passwordChangeSucceeded = false
+                )
+            }
+        }
+    }
+
+    fun clearPasswordChangeState() {
+        _uiState.value = _uiState.value.copy(
+            isChangingPassword = false,
+            passwordChangeMessage = null,
+            passwordChangeIsError = false,
+            passwordChangeSucceeded = false
+        )
     }
 
     private fun SessionUser.toUiState() = AuthUiState(

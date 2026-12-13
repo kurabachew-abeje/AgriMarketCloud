@@ -32,6 +32,8 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.Receipt
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Settings
@@ -95,8 +97,10 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.channels.Channel
 import com.example.agrimarket.R
+import com.example.agrimarket.data.AppContainer
 import com.example.agrimarket.data.Product
 import com.example.agrimarket.ui.screens.AuthScreen
+import com.example.agrimarket.ui.screens.AuthScreenEntry
 import com.example.agrimarket.ui.components.SamaBrandMark
 import com.example.agrimarket.ui.components.SmartAgriLogo
 import com.example.agrimarket.ui.screens.FarmerApplicationStatusScreen
@@ -105,6 +109,7 @@ import com.example.agrimarket.viewmodel.AuthViewModel
 import com.example.agrimarket.viewmodel.ProductViewModel
 import androidx.compose.foundation.layout.PaddingValues
 import com.example.agrimarket.ui.components.ProductImage
+import com.example.agrimarket.ui.components.ChangePasswordDialog
 import com.example.agrimarket.viewmodel.CartViewModel
 import com.example.agrimarket.ui.screens.FarmerMediatedCartScreen
 import com.example.agrimarket.ui.screens.FarmerPaymentDetailsScreen
@@ -129,11 +134,16 @@ import com.example.agrimarket.ui.screens.SupportInboxScreen
 import com.example.agrimarket.ui.screens.SupportChatScreen
 import com.example.agrimarket.ui.screens.NotificationsScreen
 import com.example.agrimarket.ui.screens.BuyerMarketplaceScreen
+import com.example.agrimarket.ui.screens.onboarding.OnboardingScreen
+import com.example.agrimarket.ui.screens.onboarding.WelcomeLandingScreen
+import com.example.agrimarket.ui.screens.ExpertConsultationsScreen
+import com.example.agrimarket.ui.screens.ExpertDashboardScreen
 import com.example.agrimarket.ui.screens.FarmerDashboardScreen
 import com.example.agrimarket.viewmodel.CommunicationViewModel
 import com.example.agrimarket.viewmodel.ManagementViewModel
 import com.example.agrimarket.viewmodel.SupportViewModel
 import com.example.agrimarket.viewmodel.AccountAccessState
+import com.example.agrimarket.viewmodel.ExpertConsultationViewModel
 
 private data class NavDestination(
     val route: String,
@@ -156,6 +166,7 @@ private fun destinationsFor(
         "buyer" -> {
             add(NavDestination("cart", R.string.navigation_cart, Icons.Default.ShoppingCart))
             add(NavDestination("messages", R.string.feature_messages, Icons.Default.ChatBubbleOutline))
+            add(NavDestination("advisory", R.string.navigation_advisory, Icons.AutoMirrored.Filled.Article))
         }
         "farmer" -> {
             add(NavDestination("farmerTools", R.string.farmer_navigation_products, Icons.Default.Inventory2))
@@ -166,6 +177,11 @@ private fun destinationsFor(
             add(NavDestination("admin", R.string.admin_navigation_tools, Icons.Default.Build))
             add(NavDestination("messages", R.string.feature_messages, Icons.Default.ChatBubbleOutline))
             add(NavDestination("adminSettings", R.string.admin_navigation_settings, Icons.Default.Settings))
+        }
+        "expert" -> {
+            add(NavDestination("expertConsultations", R.string.expert_navigation_questions, Icons.Default.ChatBubbleOutline))
+            add(NavDestination("advisory", R.string.navigation_advisory, Icons.AutoMirrored.Filled.Article))
+            add(NavDestination("weather", R.string.navigation_weather, Icons.Default.WbSunny))
         }
         else -> {
             add(NavDestination("advisory", R.string.navigation_advisory, Icons.AutoMirrored.Filled.Article))
@@ -182,6 +198,7 @@ fun AgriNavigation() {
     val navController = rememberNavController()
     val authViewModel: AuthViewModel = viewModel()
     val authState by authViewModel.uiState.collectAsState()
+    val onboardingCompleted by AppContainer.sessionStore.isOnboardingCompleted.collectAsState(initial = null as Boolean?)
     val farmerRegistrationDraft by authViewModel.farmerRegistrationDraft.collectAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
     val latestAuthState by rememberUpdatedState(authState)
@@ -192,6 +209,10 @@ fun AgriNavigation() {
     val supportState by supportViewModel.state.collectAsState()
     val managementViewModel: ManagementViewModel = viewModel()
     val managementState by managementViewModel.uiState.collectAsState()
+    val expertConsultationViewModel: ExpertConsultationViewModel = viewModel()
+    LaunchedEffect(authState.userId) {
+        expertConsultationViewModel.onAccountChanged(authState.userId)
+    }
     val snackbarHostState = remember { SnackbarHostState() }
     val snackbarQueue = remember { Channel<String>(Channel.UNLIMITED) }
     var openFarmerProductEditor by rememberSaveable { mutableStateOf(false) }
@@ -200,6 +221,16 @@ fun AgriNavigation() {
     }
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
+    val returnToWelcome: () -> Unit = {
+        if (!navController.popBackStack("welcome", inclusive = false)) {
+            navController.navigate("welcome") {
+                popUpTo(0) { inclusive = true }
+                launchSingleTop = true
+            }
+        }
+    }
+    val isAuthRoute = currentRoute?.startsWith("auth") == true
+    val isPublicEntryRoute = currentRoute in setOf("launch", "onboarding", "welcome") || isAuthRoute
     val hasMatchingFarmerRegistrationDraft = farmerRegistrationDraft?.email
         ?.equals(authState.email, ignoreCase = true) == true
     val destinations = destinationsFor(authState.role, authState.isProfileVerified, authState.accountAccess)
@@ -208,6 +239,7 @@ fun AgriNavigation() {
         authState.role.equals("farmer", ignoreCase = true)
     val isAdmin = authState.isProfileVerified && authState.accountAccess == AccountAccessState.Admin
     val isOtherRole = authState.accountAccess is AccountAccessState.OtherRole
+    val isExpert = isOtherRole && authState.role.equals("expert", ignoreCase = true)
     val isResolvedAppAccount = isBuyer || isFarmer || isAdmin || isOtherRole
     val baseColorScheme = MaterialTheme.colorScheme
     val roleColorScheme = when {
@@ -316,6 +348,47 @@ fun AgriNavigation() {
     }
 
     LaunchedEffect(
+        currentRoute,
+        onboardingCompleted,
+        authState.isLoading,
+        authState.isAuthenticated,
+        authState.isAccountStateLoading,
+        authState.accountAccess,
+        hasMatchingFarmerRegistrationDraft
+    ) {
+        if (currentRoute != "launch" || onboardingCompleted == null || authState.isLoading ||
+            (authState.isAuthenticated && authState.isAccountStateLoading)
+        ) return@LaunchedEffect
+
+        val destination = when {
+            authState.isAuthenticated -> when (val access = authState.accountAccess) {
+                is AccountAccessState.FarmerApplicant -> {
+                    if (access.status == com.example.agrimarket.viewmodel.FarmerApplicationStatus.DRAFT &&
+                        hasMatchingFarmerRegistrationDraft
+                    ) "auth" else "farmerApplicationStatus"
+                }
+                AccountAccessState.FarmerApprovedAwaitingSignIn -> "farmerApplicationStatus"
+                is AccountAccessState.Unavailable -> "accountStatusUnavailable"
+                AccountAccessState.Admin,
+                AccountAccessState.Buyer,
+                AccountAccessState.ApprovedFarmer,
+                is AccountAccessState.OtherRole -> "home"
+                else -> "auth"
+            }
+            onboardingCompleted == false -> "onboarding"
+            else -> "welcome"
+        }
+
+        if (authState.isAuthenticated && onboardingCompleted == false) {
+            AppContainer.sessionStore.setOnboardingCompleted(true)
+        }
+        navController.navigate(destination) {
+            popUpTo("launch") { inclusive = true }
+            launchSingleTop = true
+        }
+    }
+
+    LaunchedEffect(
         authState.isAuthenticated,
         authState.isProfileVerified,
         authState.isLoading,
@@ -327,7 +400,7 @@ fun AgriNavigation() {
     ) {
         val access = authState.accountAccess
         when {
-            !authState.isLoading && !authState.isAuthenticated && currentRoute != null && currentRoute != "auth" -> {
+            !authState.isLoading && !authState.isAuthenticated && currentRoute != null && !isPublicEntryRoute -> {
                 navController.navigate("auth") {
                     popUpTo(0) { inclusive = true }
                     launchSingleTop = true
@@ -343,7 +416,7 @@ fun AgriNavigation() {
             authState.isAuthenticated && authState.isProfileVerified && !authState.isAccountStateLoading &&
                 access is AccountAccessState.FarmerApplicant &&
                 access.status == com.example.agrimarket.viewmodel.FarmerApplicationStatus.DRAFT &&
-                hasMatchingFarmerRegistrationDraft && currentRoute != "auth" -> {
+                hasMatchingFarmerRegistrationDraft && !isAuthRoute -> {
                 navController.navigate("auth") {
                     popUpTo(0) { inclusive = true }
                     launchSingleTop = true
@@ -368,12 +441,24 @@ fun AgriNavigation() {
             authState.isAuthenticated && authState.isProfileVerified && !authState.isAccountStateLoading &&
                 (isResolvedAppAccount || access is AccountAccessState.OtherRole) &&
                 (currentRoute == "farmerApplicationStatus" || currentRoute == "accountStatusUnavailable" ||
-                    (currentRoute == "auth" && authState.message == null)) -> {
+                    (isAuthRoute && authState.message == null)) -> {
                 navController.navigate("home") {
                     popUpTo(0) { inclusive = true }
                     launchSingleTop = true
                 }
             }
+        }
+    }
+
+    val onAuthenticationComplete: () -> Unit = {
+        val destination = when (authState.accountAccess) {
+            is AccountAccessState.FarmerApplicant -> "farmerApplicationStatus"
+            is AccountAccessState.Unavailable -> "accountStatusUnavailable"
+            else -> "home"
+        }
+        navController.navigate(destination) {
+            popUpTo(0) { inclusive = true }
+            launchSingleTop = true
         }
     }
 
@@ -387,7 +472,7 @@ fun AgriNavigation() {
         },
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         bottomBar = {
-            if (authState.isAuthenticated && authState.isProfileVerified && isResolvedAppAccount && currentRoute != "auth" && currentRoute != "farmerApplicationStatus" && currentRoute != "accountStatusUnavailable" && currentRoute != "productDetails" && currentRoute != "adminProductDetails" && currentRoute?.startsWith("chat/") != true && currentRoute?.startsWith("supportChat/") != true) {
+            if (authState.isAuthenticated && authState.isProfileVerified && isResolvedAppAccount && !isPublicEntryRoute && currentRoute != "farmerApplicationStatus" && currentRoute != "accountStatusUnavailable" && currentRoute != "productDetails" && currentRoute != "adminProductDetails" && currentRoute?.startsWith("chat/") != true && currentRoute?.startsWith("supportChat/") != true) {
                 NavigationBar(
                     containerColor = MaterialTheme.colorScheme.surface,
                     tonalElevation = 4.dp
@@ -446,9 +531,32 @@ fun AgriNavigation() {
     ) { innerPadding ->
         NavHost(
             navController = navController,
-            startDestination = "auth",
+            startDestination = "launch",
             modifier = Modifier.padding(innerPadding)
         ) {
+            composable("launch") {
+                AccountStateLoadingScreen("Preparing SAMA…")
+            }
+            composable("onboarding") {
+                OnboardingScreen(
+                    onFinishOnboarding = {
+                        navController.navigate("welcome") {
+                            popUpTo("onboarding") { inclusive = true }
+                            launchSingleTop = true
+                        }
+                    }
+                )
+            }
+            composable("welcome") {
+                if (authState.isLoading || (authState.isAuthenticated && authState.isAccountStateLoading)) {
+                    AccountStateLoadingScreen("Preparing your account…")
+                } else {
+                    WelcomeLandingScreen(
+                        onRegister = { navController.navigate("authRegister") { launchSingleTop = true } },
+                        onSignIn = { navController.navigate("authSignIn") { launchSingleTop = true } }
+                    )
+                }
+            }
             composable("farmerApplicationStatus") {
                 if (authState.isAuthenticated && authState.isProfileVerified) {
                     FarmerApplicationStatusScreen(
@@ -527,6 +635,12 @@ fun AgriNavigation() {
                             onProductClick = { product -> selectedProduct = product; navController.navigate("productDetails") }
                         )
                     }
+                    isOtherRole && authState.role.equals("expert", ignoreCase = true) -> ExpertDashboardScreen(
+                        displayName = authState.displayName,
+                        onOpenQuestions = { navController.navigate("expertConsultations") { launchSingleTop = true } },
+                        onOpenAdvisory = { navController.navigate("advisory") { launchSingleTop = true } },
+                        viewModel = expertConsultationViewModel
+                    )
                     isOtherRole -> AdvisoryFeedScreen()
                     else -> AccountStateLoadingScreen("Checking your account access…")
                     }
@@ -534,7 +648,19 @@ fun AgriNavigation() {
                 else SignInRequired(onSignIn = { navController.navigate("auth") })
             }
             composable("advisory") {
-                if (authState.isAuthenticated && authState.isProfileVerified && isResolvedAppAccount) AdvisoryFeedScreen()
+                if (authState.isAuthenticated && authState.isProfileVerified && isResolvedAppAccount) {
+                    AdvisoryFeedScreen(
+                        viewModel = managementViewModel,
+                        canAskExpert = isBuyer || isFarmer,
+                        consultationViewModel = if (isBuyer || isFarmer) expertConsultationViewModel else null
+                    )
+                }
+                else SignInRequired(onSignIn = { navController.navigate("auth") })
+            }
+            composable("expertConsultations") {
+                if (authState.isAuthenticated && authState.isProfileVerified &&
+                    authState.role.equals("expert", ignoreCase = true) && isOtherRole
+                ) ExpertConsultationsScreen(viewModel = expertConsultationViewModel)
                 else SignInRequired(onSignIn = { navController.navigate("auth") })
             }
             composable("weather") {
@@ -591,7 +717,7 @@ fun AgriNavigation() {
             }
             composable("supportInbox") {
                 val normalizedRole = authState.role?.lowercase(Locale.ROOT)
-                if (authState.isAuthenticated && authState.isProfileVerified && (isBuyer || isFarmer || isAdmin)) {
+                if (authState.isAuthenticated && authState.isProfileVerified && (isBuyer || isFarmer || isAdmin || isExpert)) {
                     SupportInboxScreen(
                         isAdmin = normalizedRole == "admin",
                         onOpenConversation = { id -> navController.navigate("supportChat/$id") },
@@ -605,7 +731,7 @@ fun AgriNavigation() {
                 arguments = listOf(navArgument("conversationId") { type = NavType.StringType })
             ) { entry ->
                 val normalizedRole = authState.role?.lowercase(Locale.ROOT)
-                if (authState.isAuthenticated && authState.isProfileVerified && (isBuyer || isFarmer || isAdmin)) {
+                if (authState.isAuthenticated && authState.isProfileVerified && (isBuyer || isFarmer || isAdmin || isExpert)) {
                     SupportChatScreen(
                         conversationId = entry.arguments?.getString("conversationId").orEmpty(),
                         isAdmin = normalizedRole == "admin",
@@ -713,24 +839,31 @@ fun AgriNavigation() {
                 }
             }
             composable("auth") {
-                if (authState.isAuthenticated && authState.isAccountStateLoading) {
-                    AccountStateLoadingScreen("Checking your account and Farmer application…")
-                } else {
-                    AuthScreen(
-                    onAuthenticated = {
-                        val destination = when (authState.accountAccess) {
-                            is AccountAccessState.FarmerApplicant -> "farmerApplicationStatus"
-                            is AccountAccessState.Unavailable -> "accountStatusUnavailable"
-                            else -> "home"
-                        }
-                        navController.navigate(destination) {
-                            popUpTo(0) { inclusive = true }
-                            launchSingleTop = true
-                        }
-                    },
-                    authViewModel = authViewModel
-                    )
-                }
+                AuthEntryDestination(
+                    initialEntry = AuthScreenEntry.SIGN_IN,
+                    isResolvingAccount = authState.isAuthenticated && authState.isAccountStateLoading,
+                    authViewModel = authViewModel,
+                    onAuthenticated = onAuthenticationComplete,
+                    onBackToWelcome = returnToWelcome
+                )
+            }
+            composable("authRegister") {
+                AuthEntryDestination(
+                    initialEntry = AuthScreenEntry.REGISTER,
+                    isResolvingAccount = authState.isAuthenticated && authState.isAccountStateLoading,
+                    authViewModel = authViewModel,
+                    onAuthenticated = onAuthenticationComplete,
+                    onBackToWelcome = returnToWelcome
+                )
+            }
+            composable("authSignIn") {
+                AuthEntryDestination(
+                    initialEntry = AuthScreenEntry.SIGN_IN,
+                    isResolvingAccount = authState.isAuthenticated && authState.isAccountStateLoading,
+                    authViewModel = authViewModel,
+                    onAuthenticated = onAuthenticationComplete,
+                    onBackToWelcome = returnToWelcome
+                )
             }
             composable("productDetails") {
                 if (isBuyer) selectedProduct?.let { product ->
@@ -760,6 +893,26 @@ fun AgriNavigation() {
             }
         }
     }
+    }
+}
+
+@Composable
+private fun AuthEntryDestination(
+    initialEntry: AuthScreenEntry,
+    isResolvingAccount: Boolean,
+    authViewModel: AuthViewModel,
+    onAuthenticated: () -> Unit,
+    onBackToWelcome: () -> Unit
+) {
+    if (isResolvingAccount) {
+        AccountStateLoadingScreen("Checking your account and Farmer application…")
+    } else {
+        AuthScreen(
+            onAuthenticated = onAuthenticated,
+            onBackToWelcome = onBackToWelcome,
+            initialEntry = initialEntry,
+            authViewModel = authViewModel
+        )
     }
 }
 
@@ -921,6 +1074,7 @@ private fun ProfileScreen(
     var editedName by rememberSaveable { mutableStateOf("") }
     var isEditingName by rememberSaveable { mutableStateOf(false) }
     var showSignOutConfirmation by rememberSaveable { mutableStateOf(false) }
+    var showPasswordDialog by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(uiState.displayName) { editedName = uiState.displayName }
     LaunchedEffect(uiState.message, uiState.isError) {
@@ -1150,6 +1304,16 @@ private fun ProfileScreen(
                     }
                 }
 
+                ProfileQuickAction(
+                    title = "Change password",
+                    description = "Replace your temporary password or update your current one.",
+                    icon = Icons.Default.Lock,
+                    onClick = {
+                        authViewModel.clearPasswordChangeState()
+                        showPasswordDialog = true
+                    }
+                )
+
                 if (isBuyer) {
                     ProfileQuickAction(
                         title = stringResource(R.string.profile_my_orders),
@@ -1193,6 +1357,19 @@ private fun ProfileScreen(
                             onClick = { onNavigate("notifications") }
                         )
                     }
+                } else if (role.equals("expert", ignoreCase = true)) {
+                    Text(
+                        text = "Communication",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF1E1E1E)
+                    )
+                    ProfileQuickAction(
+                        title = "Contact support",
+                        description = "Choose an Admin and send a private support message.",
+                        icon = Icons.Default.SupportAgent,
+                        onClick = { onNavigate("supportInbox") }
+                    )
                 } else {
                     Text(
                         text = "Account shortcuts",
@@ -1284,6 +1461,20 @@ private fun ProfileScreen(
                         .padding(top = 8.dp)
                 )
             }
+        }
+        if (showPasswordDialog) {
+            ChangePasswordDialog(
+                isSaving = uiState.isChangingPassword,
+                message = uiState.passwordChangeMessage,
+                isError = uiState.passwordChangeIsError,
+                isSuccess = uiState.passwordChangeSucceeded,
+                onDismiss = {
+                    showPasswordDialog = false
+                    authViewModel.clearPasswordChangeState()
+                },
+                onInputChanged = authViewModel::clearPasswordChangeState,
+                onSubmit = authViewModel::changePassword
+            )
         }
         if (showSignOutConfirmation) {
             androidx.compose.material3.AlertDialog(

@@ -47,7 +47,7 @@ class SupabaseAuthRepository(
         val cleanName = displayName.trim()
 
         // 1. Register with Supabase Auth (Sending only permitted display_name metadata)
-        try {
+        val signUpResponse = try {
             supabaseClient.auth.signUpWith(Email, redirectUrl = redirectUrl) {
                 this.email = cleanEmail
                 this.password = password
@@ -65,6 +65,13 @@ class SupabaseAuthRepository(
                 return RegistrationResult.TemporarilyUnavailable(cleanEmail)
             }
             throw e
+        }
+
+        // With email confirmation enabled, Supabase intentionally returns an obfuscated
+        // user with no identities for an email that already belongs to an account.
+        // Check this before interpreting the missing session as a successful pending signup.
+        if (signUpResponse?.identities?.isEmpty() == true) {
+            throw IllegalStateException("An account already exists for this email.")
         }
 
         val userId = supabaseClient.auth.currentUserOrNull()?.id
@@ -111,7 +118,7 @@ class SupabaseAuthRepository(
         }
 
         val userId = supabaseClient.auth.currentUserOrNull()?.id
-            ?: throw IllegalStateException("Authentication failed: Session not found.")
+            ?: throw IllegalStateException("Your sign-in could not be completed. Please try again.")
 
         // 2. Retrieve authoritative profile from PostgreSQL public.profiles
         val profile = try {
@@ -120,10 +127,10 @@ class SupabaseAuthRepository(
             if (e is CancellationException) throw e
             if (isTemporaryFailure(e)) {
                 // Do NOT sign out or clear session on temporary failure; report profile verification unavailable
-                throw IllegalStateException("Network or server error: Could not verify user profile. Please try again.")
+                throw IllegalStateException("We couldn't verify your account right now. Check your internet connection and try again.")
             }
             // Keep the Auth session. A profile endpoint failure is not proof that credentials were revoked.
-            throw IllegalStateException("Authentication failed: User profile not found.")
+            throw IllegalStateException("Your account profile couldn't be loaded after sign-in. Try again; contact support if it continues.")
         }
 
         // 3. Enforce active account policy
@@ -148,15 +155,15 @@ class SupabaseAuthRepository(
         }
 
         val userId = supabaseClient.auth.currentUserOrNull()?.id
-            ?: throw IllegalStateException("Google sign-in completed without a Supabase session.")
+            ?: throw IllegalStateException("Google sign-in couldn't be completed. Please try again.")
         val profile = try {
             fetchProfile(userId)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             if (isTemporaryFailure(e)) {
-                throw IllegalStateException("Network or server error: Could not verify your profile. Please try again.")
+                throw IllegalStateException("We couldn't verify your account right now. Check your internet connection and try again.")
             }
-            throw IllegalStateException("Authentication failed: User profile not found.")
+            throw IllegalStateException("Your account profile couldn't be loaded after sign-in. Try again; contact support if it continues.")
         }
 
         if (!profile.isActive) {
@@ -286,6 +293,18 @@ class SupabaseAuthRepository(
         val user = profile.toSessionUser()
         sessionStore.saveCachedUser(user)
         return user
+    }
+
+    /** Updates the password for the currently authenticated account through Supabase Auth. */
+    suspend fun changePassword(newPassword: String) {
+        check(supabaseClient.auth.currentUserOrNull()?.id != null) { "Sign in before changing your password." }
+        require(newPassword.length >= 8 && newPassword.toByteArray(Charsets.UTF_8).size <= 72) {
+            if (newPassword.length < 8) "Use a password with at least 8 characters."
+            else "Password is too long. Choose a shorter password."
+        }
+        supabaseClient.auth.updateUser {
+            password = newPassword
+        }
     }
 
     suspend fun getAllUserProfiles(): List<UserAccount> {

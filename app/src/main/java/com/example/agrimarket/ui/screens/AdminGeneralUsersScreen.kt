@@ -27,6 +27,8 @@ import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -90,11 +92,14 @@ fun AdminGeneralUsersScreen(
         )
     } else {
         GeneralUsersListScreen(
-            state = state,
+            state = if (showCreateDialog) state.copy(message = null) else state,
             onBack = onBack,
             onRefresh = viewModel::loadUsers,
             onOpen = viewModel::openUser,
-            onCreate = { showCreateDialog = true },
+            onCreate = {
+                viewModel.clearMessage()
+                showCreateDialog = true
+            },
             onDismissMessage = viewModel::clearMessage
         )
     }
@@ -217,7 +222,7 @@ private fun GeneralUsersListScreen(
             }
         }
 
-        if (state.listError != null) {
+        if (state.listError != null && state.hasLoaded) {
             Card(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
@@ -234,7 +239,7 @@ private fun GeneralUsersListScreen(
             state.isLoading && !state.hasLoaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             !state.hasLoaded && state.listError != null -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("General Users could not be loaded.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(state.listError, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Button(onClick = onRefresh) { Text("Retry") }
                 }
             }
@@ -476,6 +481,7 @@ private fun GeneralUserCreateDialog(
     var name by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var showPassword by rememberSaveable { mutableStateOf(false) }
     var role by remember { mutableStateOf("BUYER") }
     var confirmAdminCreation by remember { mutableStateOf(false) }
     val emailValid = Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$").matches(email.trim())
@@ -499,8 +505,18 @@ private fun GeneralUserCreateDialog(
                 )
                 OutlinedTextField(
                     value = password, onValueChange = { password = it }, label = { Text("Temporary password") },
-                    singleLine = true, enabled = !isCreating, visualTransformation = PasswordVisualTransformation(),
-                    supportingText = { Text("Use 8–72 UTF-8 bytes.") }, modifier = Modifier.fillMaxWidth()
+                    singleLine = true, enabled = !isCreating,
+                    visualTransformation = if (showPassword) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showPassword = !showPassword }, enabled = !isCreating) {
+                            Icon(
+                                imageVector = if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = if (showPassword) "Hide password" else "Show password"
+                            )
+                        }
+                    },
+                    supportingText = { Text("Use at least 8 characters. Avoid very long passwords.") },
+                    modifier = Modifier.fillMaxWidth()
                 )
                 Text("Account role", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {

@@ -157,8 +157,9 @@ class AdminGeneralUsersViewModel(application: Application) : AndroidViewModel(ap
         val validationError = when {
             name.isBlank() || name.length > 50 -> "Enter a display name between 1 and 50 characters."
             !emailPattern.matches(email) || email.length > 254 -> "Enter a valid email address."
-            request.password.length < 8 || request.password.toByteArray(Charsets.UTF_8).size > 72 ->
-                "Password must contain 8 to 72 UTF-8 bytes."
+            request.password.length < 8 -> "Use a password with at least 8 characters."
+            request.password.toByteArray(Charsets.UTF_8).size > 72 ->
+                "Password is too long. Choose a shorter password."
             role !in setOf("BUYER", "EXPERT", "ADMIN") -> "Choose a supported general account role."
             else -> null
         }

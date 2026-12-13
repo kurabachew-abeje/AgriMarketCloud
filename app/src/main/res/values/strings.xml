@@ -75,6 +75,7 @@
     <string name="navigation_farm">Farm</string>
     <string name="farmer_navigation_products">Products</string>
     <string name="farmer_navigation_advisor">Advisor</string>
+    <string name="expert_navigation_questions">Questions</string>
     <string name="navigation_cart">Cart</string>
     <string name="navigation_orders">Orders</string>
     <string name="navigation_profile">Profile</string>
@@ -232,7 +233,7 @@
     <string name="product_photo_decode_error">The selected photo could not be decoded.</string>
     <string name="product_photo_compress_error">The selected photo could not be compressed.</string>
     <string name="product_photo_size_error">The compressed photo is still larger than 5 MB.</string>
-    <string name="product_load_error">Could not load products. Check the API connection.</string>
+    <string name="product_load_error">Products could not be loaded. Check your internet connection and try again.</string>
     <string name="auth_invalid_email">Enter a valid email address.</string>
     <string name="auth_invalid_display_name">Enter a display name of 1 to 50 characters.</string>
     <string name="auth_password_too_short">Password must be at least 8 characters.</string>
@@ -244,8 +245,8 @@
     <string name="auth_profile_name_invalid">Display name must contain 1 to 50 characters.</string>
     <string name="auth_profile_updated">Profile updated successfully.</string>
     <string name="auth_profile_save_error">Could not save your profile. Please try again.</string>
-    <string name="auth_error">Authentication failed. Please try again.</string>
-    <string name="management_request_error">The request could not be completed.</string>
+    <string name="auth_error">We could not complete that account request. Check your details and try again.</string>
+    <string name="management_request_error">We could not complete that action. Please try again.</string>
     <string name="management_product_deleted">Product deleted.</string>
     <string name="management_order_updated">Order updated.</string>
     <string name="management_category_saved">Category saved.</string>
@@ -276,6 +277,7 @@
     <string name="admin_user_inactive">Inactive</string>
     <string name="admin_role_buyer">Buyer</string>
     <string name="admin_role_farmer">Farmer</string>
+    <string name="admin_role_expert">Expert</string>
     <string name="admin_role_admin">Admin</string>
     <string name="advisory_article_count">%1$d articles</string>
     <string name="advisory_read_more">Read more</string>

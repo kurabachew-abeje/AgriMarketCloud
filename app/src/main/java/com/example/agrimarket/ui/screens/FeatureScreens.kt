@@ -70,6 +70,8 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Receipt
+import androidx.compose.material.icons.filled.Lock
+import com.example.agrimarket.ui.components.ChangePasswordDialog
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -109,6 +111,7 @@ import com.example.agrimarket.viewmodel.AdminApprovedFarmersViewModel
 import com.example.agrimarket.viewmodel.AdminGeneralUsersViewModel
 import com.example.agrimarket.ui.components.ProductPhotoPicker
 import com.example.agrimarket.ui.components.ProductImage
+import com.example.agrimarket.viewmodel.ExpertConsultationViewModel
 import com.example.agrimarket.data.remote.apiMessage
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -177,7 +180,11 @@ private fun advisoryBodyText(markdown: String): AnnotatedString = buildAnnotated
 }
 
 @Composable
-fun AdvisoryFeedScreen(viewModel: ManagementViewModel = viewModel()) {
+fun AdvisoryFeedScreen(
+    viewModel: ManagementViewModel = viewModel(),
+    canAskExpert: Boolean = false,
+    consultationViewModel: ExpertConsultationViewModel? = null
+) {
     val state by viewModel.uiState.collectAsState()
     var search by rememberSaveable { mutableStateOf("") }
     var selectedCategory by rememberSaveable { mutableStateOf("") }
@@ -289,6 +296,10 @@ fun AdvisoryFeedScreen(viewModel: ManagementViewModel = viewModel()) {
                         }
                     }
                 }
+            }
+
+            if (canAskExpert && consultationViewModel != null) {
+                item { CommunityConsultationPanel(consultationViewModel) }
             }
 
             if (state.isLoading) {
@@ -1097,7 +1108,6 @@ fun FarmerToolsScreen(
                 shape = RoundedCornerShape(15.dp)
             )
         }
-        if (state.message != null) item { StateMessage(state.message, state.isError) }
         if (state.isLoading && state.products.isEmpty()) item {
             Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         }
@@ -1230,14 +1240,6 @@ fun AdminScreen(
     var showArticleDialog by rememberSaveable { mutableStateOf(false) }
     var categoryToDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
     var articleToDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
-    val tabs = listOf(
-        "Tools" to R.string.admin_navigation_tools,
-        "Users" to R.string.admin_tab_users,
-        "Products" to R.string.admin_tools_products_title,
-        "Orders" to R.string.orders_title,
-        "Categories" to R.string.admin_tab_categories,
-        "Advisory" to R.string.admin_tab_advisory
-    )
     val filteredCategories = state.categories.filter { it.name.contains(categorySearch, ignoreCase = true) }
     val filteredArticles = state.advisories.filter {
         it.title.contains(articleSearch, ignoreCase = true) || it.category.contains(articleSearch, ignoreCase = true)
@@ -1296,83 +1298,29 @@ fun AdminScreen(
             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp, vertical = 20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Header: Title & User Initial Avatar
-            item {
+            if (section != "Tools") item {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    IconButton(onClick = { section = "Tools" }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.common_back))
+                    }
                     Column {
+                        Text("Administration", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF66716A))
                         Text(
-                            text = stringResource(R.string.admin_title),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color(0xFF666666),
-                            fontWeight = FontWeight.Medium
+                            text = when (section) {
+                                "Products" -> stringResource(R.string.admin_tools_products_title)
+                                "Orders" -> stringResource(R.string.orders_title)
+                                "Categories" -> stringResource(R.string.admin_tab_categories)
+                                "Advisory" -> stringResource(R.string.admin_tab_advisory)
+                                else -> stringResource(R.string.admin_navigation_tools)
+                            },
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = Color(0xFF124B34),
+                            fontWeight = FontWeight.Bold
                         )
-                        Text(
-                            text = stringResource(R.string.admin_tools_title),
-                            style = MaterialTheme.typography.headlineLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF1E1E1E)
-                        )
-                    }
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(44.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = "AD",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Section Filter Chips / Navigation Tabs
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    tabs.forEach { (tab, label) ->
-                        val isSelected = section == tab
-                        FilterChip(
-                            selected = isSelected,
-                            onClick = { section = tab },
-                            label = { Text(stringResource(label), fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium) },
-                            shape = RoundedCornerShape(16.dp),
-                            colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                selectedLabelColor = Color.White,
-                                containerColor = Color.White,
-                                labelColor = Color(0xFF333333)
-                            )
-                        )
-                    }
-                }
-            }
-
-            if (state.message != null) {
-                item {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (state.isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer
-                        )
-                    ) {
-                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(state.message.orEmpty(), modifier = Modifier.weight(1f), color = if (state.isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer)
-                            if (state.isSaving) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                        }
                     }
                 }
             }
@@ -1692,10 +1640,9 @@ fun AdminDashboardScreen(
             }
         } else if (!state.isLoading) {
             item {
-                EmptyStateCard(stringResource(R.string.admin_dashboard_unavailable), state.message ?: stringResource(R.string.admin_dashboard_hint), Icons.AutoMirrored.Filled.TrendingUp)
+                EmptyStateCard(stringResource(R.string.admin_dashboard_unavailable), stringResource(R.string.admin_dashboard_hint), Icons.AutoMirrored.Filled.TrendingUp)
             }
         }
-        if (state.message != null) item { Text(state.message.orEmpty(), color = if (state.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary) }
     }
 }
 
@@ -1791,7 +1738,6 @@ fun AdminInsightsScreen(onBack: () -> Unit, viewModel: ManagementViewModel = vie
                 }
             }
         }
-        if (state.message != null) item { Text(state.message.orEmpty(), color = if (state.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary) }
     }
 }
 
@@ -1812,6 +1758,7 @@ fun AdminSettingsScreen(
     var editing by rememberSaveable { mutableStateOf(false) }
     var name by rememberSaveable { mutableStateOf("") }
     var confirmSignOut by rememberSaveable { mutableStateOf(false) }
+    var showPasswordDialog by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(auth.displayName) { name = auth.displayName }
     LaunchedEffect(management.users.isEmpty()) { if (management.users.isEmpty()) managementViewModel.loadAdmin() }
     val admins = management.users.filter {
@@ -1854,6 +1801,29 @@ fun AdminSettingsScreen(
             AdminCalendarCard()
         }
         item {
+            Card(
+                modifier = Modifier.fillMaxWidth().clickable {
+                    authViewModel.clearPasswordChangeState()
+                    showPasswordDialog = true
+                },
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(Icons.Default.Lock, null, tint = MaterialTheme.colorScheme.primary)
+                    Column(Modifier.weight(1f)) {
+                        Text("Change password", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text("Replace your temporary password or update your current one.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text("›", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.headlineSmall)
+                }
+            }
+        }
+        item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     Column {
@@ -1871,8 +1841,7 @@ fun AdminSettingsScreen(
                             Text(stringResource(R.string.admin_directory_loading), style = MaterialTheme.typography.bodyMedium)
                         }
                     }
-                    management.message != null && admins.isEmpty() -> Text(management.message.orEmpty(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                    admins.isEmpty() -> Text(stringResource(R.string.admin_directory_empty), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    admins.isEmpty() -> Text("Administrator accounts could not be loaded. Return to Home and refresh to try again.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                     else -> admins.forEach { admin ->
                         Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                             Row(Modifier.fillMaxWidth().padding(15.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1912,6 +1881,18 @@ fun AdminSettingsScreen(
         text = { Text(stringResource(R.string.admin_sign_out_message)) },
         confirmButton = { Button(onClick = { confirmSignOut = false; authViewModel.signOut() }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text(stringResource(R.string.admin_settings_sign_out)) } },
         dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text(stringResource(R.string.common_cancel)) } }
+    )
+    if (showPasswordDialog) ChangePasswordDialog(
+        isSaving = auth.isChangingPassword,
+        message = auth.passwordChangeMessage,
+        isError = auth.passwordChangeIsError,
+        isSuccess = auth.passwordChangeSucceeded,
+        onDismiss = {
+            showPasswordDialog = false
+            authViewModel.clearPasswordChangeState()
+        },
+        onInputChanged = authViewModel::clearPasswordChangeState,
+        onSubmit = authViewModel::changePassword
     )
 }
 
@@ -1974,45 +1955,227 @@ private fun AdminToolsLanding(
     onRetryGeneralUsers: () -> Unit,
     onOpenOrders: () -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
-        PendingFarmerCategoryCard(
-            count = pendingFarmersState.pendingApplications.size,
-            isLoading = pendingFarmersState.isLoading && !pendingFarmersState.hasLoadedPending,
-            error = if (!pendingFarmersState.hasLoadedPending) pendingFarmersState.message else null,
-            onOpen = onOpenPendingFarmers,
-            onRetry = onRetryPendingFarmers
-        )
-        ApprovedFarmerCategoryCard(
-            count = approvedFarmersState.farmers.size,
-            activeCount = approvedFarmersState.farmers.count { it.isActive },
-            isLoading = approvedFarmersState.isLoadingFarmers || !approvedFarmersState.hasLoadedFarmers,
-            error = if (!approvedFarmersState.hasLoadedFarmers) approvedFarmersState.listError else null,
-            onOpen = onOpenApprovedFarmers,
-            onRetry = onRetryApprovedFarmers
-        )
-        GeneralUsersCategoryCard(
-            state = generalUsersState,
-            onOpen = onOpenGeneralUsers,
-            onRetry = onRetryGeneralUsers
-        )
-        AdminToolActionCard(stringResource(R.string.admin_tools_products_title), stringResource(R.string.admin_products_count, summary?.totalListings ?: 0), Icons.Default.Inventory2) { onOpenSection("Products") }
-        AdminToolActionCard(stringResource(R.string.admin_tab_categories), stringResource(R.string.admin_category_help), Icons.Default.Category) { onOpenSection("Categories") }
-        AdminToolActionCard(stringResource(R.string.admin_tab_advisory), stringResource(R.string.admin_tools_advisory_hint), Icons.AutoMirrored.Filled.Article) { onOpenSection("Advisory") }
-        AdminToolActionCard(stringResource(R.string.admin_tools_orders_title), stringResource(R.string.admin_orders_pending_detail, summary?.pendingOrders ?: 0, summary?.acceptedOrders ?: 0), Icons.Default.Receipt, onOpenOrders)
-        Text(stringResource(R.string.admin_tools_scope_note), Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val buyers = generalUsersState.users.count { it.role.equals("BUYER", ignoreCase = true) }
+    val experts = generalUsersState.users.count { it.role.equals("EXPERT", ignoreCase = true) }
+    val activeGeneralUsers = generalUsersState.users.count { it.isActive }
+    val adminBlue = MaterialTheme.colorScheme.primary
+    val adminDeepBlue = Color(0xFF123C5D)
+    val adminPaleBlue = Color(0xFFDFF1FF)
+    val adminMidBlue = Color(0xFF287CB9)
+
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column {
+                Text("Administration", style = MaterialTheme.typography.titleMedium, color = Color(0xFF667788))
+                Text(
+                    "Admin tools",
+                    style = MaterialTheme.typography.headlineLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = adminDeepBlue
+                )
+            }
+            Surface(shape = CircleShape, color = adminBlue, modifier = Modifier.size(56.dp)) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text("AD", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Color.White)
+                }
+            }
+        }
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(28.dp),
+            colors = CardDefaults.cardColors(containerColor = adminBlue)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "New farmers · Pending verification",
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                    Surface(shape = CircleShape, color = adminPaleBlue, modifier = Modifier.size(54.dp)) {
+                        Icon(Icons.Default.PendingActions, "Pending Farmer reviews", Modifier.padding(14.dp), tint = adminDeepBlue)
+                    }
+                }
+                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        when {
+                            !pendingFarmersState.hasLoadedPending && pendingFarmersState.message != null -> "—"
+                            pendingFarmersState.isLoading && !pendingFarmersState.hasLoadedPending -> "…"
+                            else -> pendingFarmersState.pendingApplications.size.toString()
+                        },
+                        style = MaterialTheme.typography.displayMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                    Text(
+                        "applications waiting for review",
+                        modifier = Modifier.padding(bottom = 9.dp),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color(0xFFEAF6FF)
+                    )
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    when {
+                        pendingFarmersState.isLoading && !pendingFarmersState.hasLoadedPending -> {
+                            Surface(shape = CircleShape, color = adminMidBlue) {
+                                Row(Modifier.padding(horizontal = 13.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                    CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 2.dp, color = Color.White)
+                                    Text("Loading applications", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                        }
+                        !pendingFarmersState.hasLoadedPending && pendingFarmersState.message != null -> {
+                            TextButton(onClick = onRetryPendingFarmers) {
+                                Text("Retry loading", color = Color.White, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        pendingFarmersState.pendingApplications.isEmpty() -> {
+                            Surface(shape = CircleShape, color = adminMidBlue) {
+                                Row(Modifier.padding(horizontal = 13.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                    Icon(Icons.Default.Check, null, Modifier.size(18.dp), tint = Color.White)
+                                    Text("All caught up", color = Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                        else -> {
+                            Surface(shape = CircleShape, color = adminMidBlue) {
+                                Text("Needs review", Modifier.padding(horizontal = 13.dp, vertical = 9.dp), color = Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    Button(
+                        onClick = onOpenPendingFarmers,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(containerColor = adminPaleBlue, contentColor = adminDeepBlue)
+                    ) {
+                        Text("Review", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.width(8.dp))
+                        Text("→", style = MaterialTheme.typography.titleLarge)
+                    }
+                }
+            }
+        }
+
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            AdminDashboardTile(
+                icon = Icons.Default.VerifiedUser,
+                value = when {
+                    approvedFarmersState.hasLoadedFarmers -> approvedFarmersState.farmers.size.toString()
+                    approvedFarmersState.isLoadingFarmers -> "…"
+                    approvedFarmersState.listError != null -> "—"
+                    else -> "0"
+                },
+                title = "Approved farmers",
+                subtitle = if (approvedFarmersState.hasLoadedFarmers) {
+                    "${approvedFarmersState.farmers.count { it.isActive }} active · ${approvedFarmersState.farmers.count { !it.isActive }} deactivated"
+                } else approvedFarmersState.listError ?: "Loading approved farmers…",
+                modifier = Modifier.weight(1f),
+                onClick = onOpenApprovedFarmers,
+                onRetry = if (approvedFarmersState.listError != null) onRetryApprovedFarmers else null
+            )
+            AdminDashboardTile(
+                icon = Icons.Default.Groups,
+                value = when {
+                    generalUsersState.hasLoaded -> generalUsersState.users.size.toString()
+                    generalUsersState.isLoading -> "…"
+                    generalUsersState.listError != null -> "—"
+                    else -> "0"
+                },
+                title = "General users",
+                subtitle = if (generalUsersState.hasLoaded) "$buyers buyers · $experts experts · $activeGeneralUsers active"
+                else generalUsersState.listError ?: "Loading user accounts…",
+                modifier = Modifier.weight(1f),
+                onClick = onOpenGeneralUsers,
+                onRetry = if (generalUsersState.listError != null) onRetryGeneralUsers else null
+            )
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            AdminDashboardTile(
+                icon = Icons.Default.Inventory2,
+                value = summary?.totalListings?.toString() ?: "…",
+                title = "Product oversight",
+                subtitle = "${summary?.totalListings ?: 0} listings · ${summary?.draftListings ?: 0} drafts · ${summary?.outOfStockListings ?: 0} out of stock",
+                modifier = Modifier.weight(1f),
+                onClick = { onOpenSection("Products") }
+            )
+            AdminDashboardTile(
+                icon = Icons.Default.Receipt,
+                value = summary?.totalOrders?.toString() ?: if (summary == null) "…" else "0",
+                title = "Order records",
+                subtitle = "${summary?.pendingOrders ?: 0} pending · ${summary?.acceptedOrders ?: 0} accepted",
+                modifier = Modifier.weight(1f),
+                onClick = onOpenOrders
+            )
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            AdminDashboardTile(
+                icon = Icons.Default.Category,
+                value = null,
+                title = "Categories",
+                subtitle = "Organize products for easy browsing",
+                modifier = Modifier.weight(1f),
+                onClick = { onOpenSection("Categories") },
+                showArrow = true
+            )
+            AdminDashboardTile(
+                icon = Icons.AutoMirrored.Filled.Article,
+                value = null,
+                title = "Advisory",
+                subtitle = "Create and manage farming guidance",
+                modifier = Modifier.weight(1f),
+                onClick = { onOpenSection("Advisory") },
+                showArrow = true
+            )
+        }
     }
 }
 
 @Composable
-private fun AdminToolActionCard(title: String, subtitle: String, icon: ImageVector, onClick: () -> Unit) {
-    Card(Modifier.fillMaxWidth().clickable(onClick = onClick), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.primaryContainer) { Icon(icon, null, Modifier.padding(10.dp), tint = MaterialTheme.colorScheme.primary) }
-            Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun AdminDashboardTile(
+    icon: ImageVector,
+    value: String?,
+    title: String,
+    subtitle: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+    showArrow: Boolean = false,
+    onRetry: (() -> Unit)? = null
+) {
+    val adminDeepBlue = Color(0xFF123C5D)
+    Card(
+        modifier = modifier.heightIn(min = 142.dp).clickable(onClick = onClick),
+        shape = RoundedCornerShape(25.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Surface(shape = RoundedCornerShape(15.dp), color = MaterialTheme.colorScheme.primaryContainer) {
+                    Icon(icon, contentDescription = null, modifier = Modifier.padding(11.dp).size(24.dp), tint = MaterialTheme.colorScheme.primary)
+                }
+                when {
+                    value != null -> Text(value, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold, color = adminDeepBlue)
+                    showArrow -> Text("↗", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary)
+                }
             }
-            Text("›", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.headlineSmall)
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = adminDeepBlue)
+            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = Color(0xFF617282), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (onRetry != null) {
+                TextButton(onClick = onRetry, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
+                    Text("Retry loading", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
+                }
+            }
         }
     }
 }
@@ -2084,114 +2247,6 @@ private fun AdminBreakdownCard(title: String, rows: List<Pair<String, String>>) 
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun PendingFarmerCategoryCard(
-    count: Int,
-    isLoading: Boolean,
-    error: String?,
-    onOpen: () -> Unit,
-    onRetry: () -> Unit
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Surface(shape = RoundedCornerShape(13.dp), color = MaterialTheme.colorScheme.surface) {
-                Icon(Icons.Default.PendingActions, contentDescription = null, modifier = Modifier.padding(11.dp), tint = MaterialTheme.colorScheme.primary)
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text("New Farmers / Pending Verification", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Text(
-                    error ?: if (isLoading) "Loading pending applications…" else "$count application${if (count == 1) "" else "s"} waiting for review",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                if (error != null) TextButton(onClick = onRetry) { Text("Retry loading", color = MaterialTheme.colorScheme.primary) }
-            }
-            if (isLoading) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-            else Text("Review →", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
-        }
-    }
-}
-
-@Composable
-private fun ApprovedFarmerCategoryCard(
-    count: Int,
-    activeCount: Int,
-    isLoading: Boolean,
-    error: String?,
-    onOpen: () -> Unit,
-    onRetry: () -> Unit
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Surface(shape = RoundedCornerShape(13.dp), color = MaterialTheme.colorScheme.surface) {
-                Icon(Icons.Default.VerifiedUser, contentDescription = null, modifier = Modifier.padding(11.dp), tint = MaterialTheme.colorScheme.primary)
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text("Approved Farmers", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Text(
-                    error ?: if (isLoading) "Loading approved Farmer accounts…"
-                    else "$count approved · $activeCount active · ${count - activeCount} deactivated",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                if (error != null) TextButton(onClick = onRetry) { Text("Retry loading") }
-            }
-            if (isLoading) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-            else Text("Manage →", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
-        }
-    }
-}
-
-@Composable
-private fun GeneralUsersCategoryCard(
-    state: com.example.agrimarket.viewmodel.AdminGeneralUsersUiState,
-    onOpen: () -> Unit,
-    onRetry: () -> Unit
-) {
-    val buyers = state.users.count { it.role.equals("BUYER", ignoreCase = true) }
-    val experts = state.users.count { it.role.equals("EXPERT", ignoreCase = true) }
-    val active = state.users.count { it.isActive }
-    val subtitle = when {
-        !state.hasLoaded && state.listError != null -> state.listError
-        !state.hasLoaded || state.isLoading -> "Loading general user accounts…"
-        else -> "${state.users.size} users · $buyers Buyers · $experts Experts · $active active"
-    }
-    Card(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-    ) {
-        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Surface(shape = RoundedCornerShape(13.dp), color = MaterialTheme.colorScheme.surface) {
-                Icon(Icons.Default.Groups, contentDescription = null, modifier = Modifier.padding(11.dp), tint = MaterialTheme.colorScheme.primary)
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text("General Users", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = if (state.listError != null && !state.hasLoaded) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-                if (!state.hasLoaded && state.listError != null) TextButton(onClick = onRetry) { Text("Retry loading") }
-            }
-            if (state.isLoading || !state.hasLoaded && state.listError == null) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-            else Text("Manage →", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -2456,9 +2511,4 @@ private fun ArticleEditorDialog(article: AdvisoryArticle?, onDismiss: () -> Unit
             }
         }
     }
-}
-
-@Composable
-private fun StateMessage(message: String?, isError: Boolean) {
-    if (message != null) Text(message, color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
 }

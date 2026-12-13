@@ -1,5 +1,5 @@
-# The function validates the caller JWT using @supabase/server and then checks
-# for an active ADMIN profile before using the server-side Auth Admin API.
+# The handler validates the caller with Supabase Auth and checks for an active
+# ADMIN profile before using the server-side Auth Admin API.
 [functions.admin-users]
 verify_jwt = false
 

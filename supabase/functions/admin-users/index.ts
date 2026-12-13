@@ -26,23 +26,35 @@ function asRecord(value: unknown): JsonRecord {
     : {};
 }
 
-function userIdFromContext(ctx: { userClaims?: unknown }): string {
-  const id = asRecord(ctx.userClaims).sub;
-  if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)) {
-    throw new ApiError(401, "Sign in to continue.");
-  }
-  return id;
+function accessTokenFromRequest(request: Request): string {
+  const authorization = request.headers.get("authorization") ?? "";
+  const match = /^Bearer\s+(.+)$/i.exec(authorization);
+  if (!match?.[1]?.trim()) throw new ApiError(401, "Sign in to continue.");
+  return match[1].trim();
 }
 
 Deno.serve(
-  withSupabase({ auth: "user" }, async (request, ctx) => {
+  withSupabase({ auth: "none" }, async (request, ctx) => {
     if (request.method === "OPTIONS") return json({ ok: true });
     if (request.method !== "POST") return json({ error: "Method not allowed." }, 405);
 
     let createdUserId: string | null = null;
     try {
-      const callerId = userIdFromContext(ctx);
       const admin = ctx.supabaseAdmin;
+      // Verify the caller through Supabase Auth itself. @supabase/server's
+      // JWT middleware only accepts JWKS-signed tokens, while this project may
+      // still issue legacy Auth tokens. getUser validates either token format
+      // with the Auth service before any privileged profile or account access.
+      const accessToken = accessTokenFromRequest(request);
+      const { data: callerAuth, error: authError } = await admin.auth.getUser(accessToken);
+      if (authError || !callerAuth.user) {
+        const authStatus = Number(authError?.status ?? 0);
+        if (authStatus === 401 || authStatus === 403) {
+          throw new ApiError(401, "Your sign-in session could not be verified. Sign in again and retry.");
+        }
+        throw new ApiError(503, "SAMA could not verify your session with Supabase. Please retry shortly.");
+      }
+      const callerId = callerAuth.user.id;
       const { data: caller, error: callerError } = await admin
         .from("profiles")
         .select("role,is_active")
@@ -61,8 +73,11 @@ Deno.serve(
       if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         throw new ApiError(400, "Enter a valid email address.");
       }
-      if (password.length < 8 || new TextEncoder().encode(password).length > 72) {
-        throw new ApiError(400, "Password must contain 8 to 72 UTF-8 bytes.");
+      if (password.length < 8) {
+        throw new ApiError(400, "Use a password with at least 8 characters.");
+      }
+      if (new TextEncoder().encode(password).length > 72) {
+        throw new ApiError(400, "Password is too long. Choose a shorter password.");
       }
       if (!displayName || displayName.length > 50) {
         throw new ApiError(400, "Display name must contain 1 to 50 characters.");

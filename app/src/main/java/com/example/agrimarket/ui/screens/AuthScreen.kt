@@ -2,9 +2,6 @@ package com.example.agrimarket.ui.screens
 
 import android.net.Uri
 import android.util.Base64
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -24,12 +21,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Eco
-import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.AlertDialog
@@ -97,13 +91,21 @@ private val SamaGold = Color(0xFFF5B027)
 private val SamaBgColor = Color(0xFFF4F5EE)
 private val SamaSubtextColor = Color(0xFFD0E6D8)
 
+enum class AuthScreenEntry {
+    REGISTER,
+    SIGN_IN
+}
+
 @Composable
 fun AuthScreen(
     onAuthenticated: () -> Unit,
+    onBackToWelcome: () -> Unit,
+    initialEntry: AuthScreenEntry = AuthScreenEntry.SIGN_IN,
     authViewModel: AuthViewModel = viewModel()
 ) {
-    var showForm by rememberSaveable { mutableStateOf(false) }
-    var isRegistering by rememberSaveable { mutableStateOf(true) }
+    var isRegistering by rememberSaveable(initialEntry.name, "isRegistering") {
+        mutableStateOf(initialEntry == AuthScreenEntry.REGISTER)
+    }
     var registrationType by rememberSaveable { mutableStateOf("BUYER") }
     var email by rememberSaveable { mutableStateOf("") }
     // Passwords should not be written into Compose's saved-instance state.
@@ -114,7 +116,6 @@ fun AuthScreen(
     var businessLicenseUri by rememberSaveable { mutableStateOf<String?>(null) }
     var showPassword by rememberSaveable { mutableStateOf(false) }
     var isGoogleLoading by rememberSaveable { mutableStateOf(false) }
-    var googleMessage by rememberSaveable { mutableStateOf<String?>(null) }
 
     val uiState by authViewModel.uiState.collectAsState()
     val farmerDraft by authViewModel.farmerRegistrationDraft.collectAsState()
@@ -132,7 +133,6 @@ fun AuthScreen(
         uiState.displayName
     ) {
         if (uiState.isFarmerRegistrationActive) {
-            showForm = true
             isRegistering = true
             registrationType = "FARMER"
             if (uiState.isAuthenticated && !uiState.email.isNullOrBlank()) {
@@ -148,7 +148,6 @@ fun AuthScreen(
     LaunchedEffect(farmerDraft?.email, uiState.isAuthenticated, uiState.email, uiState.isFarmerRegistrationActive) {
         val draft = farmerDraft ?: return@LaunchedEffect
         if (!uiState.isAuthenticated || uiState.email.equals(draft.email, ignoreCase = true)) {
-            showForm = true
             isRegistering = true
             registrationType = "FARMER"
             if (email.isBlank() || !email.equals(draft.email, ignoreCase = true)) email = draft.email
@@ -161,12 +160,10 @@ fun AuthScreen(
     }
     LaunchedEffect(uiState.openSignInAfterSignOut) {
         if (uiState.openSignInAfterSignOut) {
-            showForm = true
             isRegistering = false
             registrationType = "FARMER"
             email = uiState.email.orEmpty()
             password = ""
-            googleMessage = null
             authViewModel.consumeOpenSignInAfterSignOut()
         }
     }
@@ -177,9 +174,9 @@ fun AuthScreen(
     val startGoogleSignIn: () -> Unit = {
         val webClientId = BuildConfig.GOOGLE_WEB_CLIENT_ID.trim()
         if (webClientId.isBlank()) {
-            googleMessage = "Google sign-in is not set up yet. You can use your email instead."
+            authViewModel.reportAuthenticationError("Google sign-in is not set up yet. You can use your email instead.")
         } else if (!isGoogleLoading && !uiState.isLoading) {
-            googleMessage = null
+            authViewModel.clearMessage()
             isGoogleLoading = true
             coroutineScope.launch {
                 try {
@@ -201,16 +198,16 @@ fun AuthScreen(
                         val idToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
                         authViewModel.signInWithGoogle(idToken, rawNonce)
                     } else {
-                        googleMessage = "Google sign-in could not be completed. Please try again or use email."
+                        authViewModel.reportAuthenticationError("Google sign-in could not be completed. Please try again or use email.")
                     }
                 } catch (exception: CancellationException) {
                     throw exception
                 } catch (exception: GetCredentialCancellationException) {
-                    googleMessage = null
+                    // Choosing to dismiss the Google account picker is not an error.
                 } catch (exception: GetCredentialException) {
-                    googleMessage = "Google sign-in is unavailable right now. Check your Google account and try again, or use email."
+                    authViewModel.reportAuthenticationError("Google sign-in is unavailable right now. Check your Google account and try again, or use email.")
                 } catch (exception: Exception) {
-                    googleMessage = "Google sign-in could not be completed. Please try again or use email."
+                    authViewModel.reportAuthenticationError("Google sign-in could not be completed. Please try again or use email.")
                 } finally {
                     isGoogleLoading = false
                 }
@@ -247,30 +244,8 @@ fun AuthScreen(
                         displayName = uiState.displayName,
                         email = uiState.email.orEmpty(),
                         role = uiState.role,
-                        message = uiState.message,
-                        isError = uiState.isError,
                         onContinue = onAuthenticated,
                         onSignOut = { authViewModel.signOut() }
-                    )
-                }
-                !showForm -> {
-                    WelcomeContent(
-                        isLoading = uiState.isLoading || isGoogleLoading,
-                        message = googleMessage ?: uiState.message,
-                        isError = if (googleMessage != null) false else uiState.isError,
-                        onCreateAccount = {
-                            isRegistering = true
-                            registrationType = "BUYER"
-                            showForm = true
-                            googleMessage = null
-                            authViewModel.clearMessage()
-                        },
-                        onSignIn = {
-                            isRegistering = false
-                            showForm = true
-                            googleMessage = null
-                            authViewModel.clearMessage()
-                        }
                     )
                 }
                 else -> {
@@ -287,8 +262,6 @@ fun AuthScreen(
                         showPassword = showPassword,
                         onTogglePassword = { showPassword = !showPassword },
                         isLoading = uiState.isLoading || isGoogleLoading,
-                        message = googleMessage ?: uiState.message,
-                        isError = if (googleMessage != null) false else uiState.isError,
                         nationalIdFrontUri = nationalIdFrontUri?.let(Uri::parse),
                         onNationalIdFrontChange = {
                             nationalIdFrontUri = it?.toString()
@@ -315,7 +288,6 @@ fun AuthScreen(
                         canSwitchRegistrationType = !uiState.isFarmerRegistrationActive,
                         allowRetryFarmerSignUp = uiState.farmerAccountMayExist && !uiState.isAuthenticated,
                         onSubmit = {
-                            googleMessage = null
                             when {
                                 !isRegistering -> authViewModel.signIn(email, password)
                                 registrationType == "BUYER" -> authViewModel.register(email, password, displayName)
@@ -336,15 +308,13 @@ fun AuthScreen(
                         onToggleMode = {
                             if (!uiState.isFarmerRegistrationActive) {
                                 isRegistering = !isRegistering
-                                googleMessage = null
                                 authViewModel.clearMessage()
                             }
                         },
                         onBack = {
                             if (!uiState.isFarmerRegistrationActive) {
-                                showForm = false
-                                googleMessage = null
                                 authViewModel.clearMessage()
+                                onBackToWelcome()
                             }
                         },
                         onRetryFarmerSignUp = { authViewModel.retryFarmerSignUp() },
@@ -373,90 +343,6 @@ private fun BrandHeader() {
 }
 
 @Composable
-private fun WelcomeContent(
-    isLoading: Boolean,
-    message: String?,
-    isError: Boolean,
-    onCreateAccount: () -> Unit,
-    onSignIn: () -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                text = "Find local produce. Connect with farmers.",
-                style = MaterialTheme.typography.headlineMedium.copy(fontSize = 30.sp, lineHeight = 36.sp),
-                fontWeight = FontWeight.Bold,
-                color = SamaDarkGreen
-            )
-            Text(
-                text = "Browse farm products, follow your orders, and get practical weather and growing updates—all from one account.",
-                style = MaterialTheme.typography.bodyLarge,
-                color = Color(0xFF59645C)
-            )
-        }
-
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
-            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-        ) {
-            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                FeatureRow(Icons.Default.Inventory2, "Buy and sell", "Find produce and farm supplies, manage stock and follow orders.")
-                FeatureRow(Icons.Default.WbSunny, "Weather and advice", "Check local conditions and read practical growing guidance.")
-                FeatureRow(Icons.Default.ChatBubbleOutline, "Talk directly", "Message buyers or farmers about products and orders.")
-            }
-        }
-
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White)
-        ) {
-            Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Join the community", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Color(0xFF1E1E1E))
-                Text(
-                    "Create an account to choose Buyer or Farmer. Google sign-in is available on the Buyer form and Sign in screen; Farmer applications require document review.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color(0xFF656B65)
-                )
-                Button(
-                    onClick = onCreateAccount,
-                    modifier = Modifier.fillMaxWidth().height(54.dp),
-                    enabled = !isLoading,
-                    shape = RoundedCornerShape(15.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = SamaButtonGreen)
-                ) {
-                    Text("Choose Buyer or Farmer", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Already registered?", color = Color(0xFF59645C), style = MaterialTheme.typography.bodyMedium)
-                    TextButton(onClick = onSignIn, enabled = !isLoading) {
-                        Text("Sign in", fontWeight = FontWeight.Bold, color = SamaButtonGreen)
-                    }
-                }
-                StatusMessage(message, isError)
-            }
-        }
-    }
-}
-
-@Composable
-private fun FeatureRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, description: String) {
-    Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.Top) {
-        Surface(shape = RoundedCornerShape(13.dp), color = Color(0xFFEAF3EC), modifier = Modifier.size(42.dp)) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(icon, contentDescription = null, tint = SamaButtonGreen, modifier = Modifier.size(22.dp))
-            }
-        }
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = Color(0xFF26362B))
-            Text(description, style = MaterialTheme.typography.bodyMedium, color = Color(0xFF69716A))
-        }
-    }
-}
-
-@Composable
 private fun AccountForm(
     isRegistering: Boolean,
     registrationType: String,
@@ -470,8 +356,6 @@ private fun AccountForm(
     showPassword: Boolean,
     onTogglePassword: () -> Unit,
     isLoading: Boolean,
-    message: String?,
-    isError: Boolean,
     nationalIdFrontUri: Uri?,
     onNationalIdFrontChange: (Uri?) -> Unit,
     nationalIdBackUri: Uri?,
@@ -601,7 +485,7 @@ private fun AccountForm(
                     onValueChange = onEmailChange,
                     enabled = !isLoading && !(isFarmerRegistrationActive && farmerAccountMayExist),
                     modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("you@example.com") },
+                    placeholder = { Text("kura1529@gmail.com") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
                     shape = RoundedCornerShape(13.dp),
@@ -697,8 +581,6 @@ private fun AccountForm(
                         )
                     }
                 }
-
-                if (!farmerEmailConfirmationRequired) StatusMessage(message, isError)
 
                 Button(
                     onClick = onSubmit,
@@ -837,32 +719,10 @@ private fun authFieldColors() = OutlinedTextFieldDefaults.colors(
 )
 
 @Composable
-private fun StatusMessage(message: String?, isError: Boolean) {
-    AnimatedVisibility(visible = !message.isNullOrBlank(), enter = fadeIn(), exit = fadeOut()) {
-        if (!message.isNullOrBlank()) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(13.dp),
-                color = if (isError) Color(0xFFFDE8E8) else Color(0xFFE8F5E9)
-            ) {
-                Text(
-                    message,
-                    modifier = Modifier.padding(13.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (isError) Color(0xFFC62828) else Color(0xFF2E7D32)
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun SignedInCard(
     displayName: String,
     email: String,
     role: String?,
-    message: String?,
-    isError: Boolean,
     onContinue: () -> Unit,
     onSignOut: () -> Unit
 ) {
@@ -887,7 +747,6 @@ private fun SignedInCard(
                     Text(role?.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.ROOT) else it.toString() } ?: "Member", style = MaterialTheme.typography.labelMedium, color = SamaButtonGreen)
                 }
             }
-            StatusMessage(message, isError)
             Button(onClick = onContinue, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.buttonColors(containerColor = SamaButtonGreen)) {
                 Text("Continue to SAMA", fontWeight = FontWeight.Bold)
             }

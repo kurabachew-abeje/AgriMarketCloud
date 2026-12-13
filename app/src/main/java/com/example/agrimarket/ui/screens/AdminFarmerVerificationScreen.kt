@@ -144,7 +144,7 @@ private fun AdminFarmerVerificationList(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
-        state.message?.let { message ->
+        state.message?.takeIf { state.hasLoadedPending || !state.isError }?.let { message ->
             ReviewMessage(message, state.isError, onDismissMessage, Modifier.padding(horizontal = 18.dp))
         }
 

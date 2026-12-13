@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.agrimarket.data.AppContainer
 import com.example.agrimarket.data.remote.SupportConversation
 import com.example.agrimarket.data.remote.SupportMessage
+import com.example.agrimarket.data.remote.ContactRecipient
 import com.example.agrimarket.data.remote.apiMessage
 import com.example.agrimarket.data.remote.supabase.supabaseClient
 import io.github.jan.supabase.auth.auth
@@ -25,6 +26,9 @@ data class SupportUiState(
     val error: String? = null,
     val successMessage: String? = null,
     val conversations: List<SupportConversation> = emptyList(),
+    val supportAdmins: List<ContactRecipient> = emptyList(),
+    val isLoadingSupportAdmins: Boolean = false,
+    val supportAdminsError: String? = null,
     val conversationId: String? = null,
     val messages: List<SupportMessage> = emptyList(),
     val hasUnreadMessages: Boolean = false
@@ -38,6 +42,33 @@ class SupportViewModel(application: Application) : AndroidViewModel(application)
 
     fun loadInbox(isAdmin: Boolean) = launchLoading {
         refreshInbox(isAdmin)
+    }
+
+    fun loadSupportAdmins() {
+        if (_state.value.isLoadingSupportAdmins) return
+        _state.value = _state.value.copy(
+            isLoadingSupportAdmins = true,
+            supportAdminsError = null,
+            error = null,
+            successMessage = null
+        )
+        viewModelScope.launch {
+            try {
+                val admins = repository.supportAdmins()
+                _state.value = _state.value.copy(
+                    supportAdmins = admins,
+                    isLoadingSupportAdmins = false,
+                    supportAdminsError = null
+                )
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Exception) {
+                _state.value = _state.value.copy(
+                    isLoadingSupportAdmins = false,
+                    supportAdminsError = error.apiMessage("Could not load Admin accounts. Check your connection and retry.")
+                )
+            }
+        }
     }
 
     fun openConversation(id: String, isAdmin: Boolean) = launchLoading {
@@ -62,17 +93,22 @@ class SupportViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun createConversation(subject: String, body: String, onCreated: (String) -> Unit) {
+    fun createConversation(subject: String, body: String, adminId: String, onCreated: (String) -> Unit) {
         if (_state.value.isSending) return
         val cleanSubject = subject.trim()
         val cleanBody = body.trim()
+        val cleanAdminId = adminId.trim()
+        if (cleanAdminId.isBlank()) {
+            _state.value = _state.value.copy(error = "Choose an administrator before sending.", successMessage = null)
+            return
+        }
         _state.value = _state.value.copy(isSending = true, error = null, successMessage = null)
         viewModelScope.launch {
             try {
                 val userId = supabaseClient.auth.currentUserOrNull()?.id
                     ?: throw IllegalStateException("Sign in to contact support.")
-                val requestId = supportRequestId(userId, cleanSubject, cleanBody)
-                val id = repository.createConversation(cleanSubject, cleanBody, requestId)
+                val requestId = supportRequestId(userId, cleanAdminId, cleanSubject, cleanBody)
+                val id = repository.createConversation(cleanSubject, cleanBody, requestId, cleanAdminId)
                 _state.value = _state.value.copy(
                     isSending = false,
                     conversationId = id,
@@ -110,9 +146,9 @@ class SupportViewModel(application: Application) : AndroidViewModel(application)
         _state.value = _state.value.copy(successMessage = null)
     }
 
-    private fun supportRequestId(userId: String, subject: String, body: String): String {
+    private fun supportRequestId(userId: String, adminId: String, subject: String, body: String): String {
         val fingerprint = MessageDigest.getInstance("SHA-256")
-            .digest("$subject\u0000$body".toByteArray(Charsets.UTF_8))
+            .digest("$adminId\u0000$subject\u0000$body".toByteArray(Charsets.UTF_8))
             .joinToString("") { byte -> (byte.toInt() and 0xff).toString(16).padStart(2, '0') }
         val key = "$userId.pending_request_id"
         val fingerprintKey = "$userId.pending_fingerprint"

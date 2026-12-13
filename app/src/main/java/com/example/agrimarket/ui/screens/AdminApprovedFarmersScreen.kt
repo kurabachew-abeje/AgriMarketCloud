@@ -187,7 +187,7 @@ private fun ApprovedFarmersListScreen(
             }
         }
 
-        if (state.listError != null) {
+        if (state.listError != null && state.hasLoadedFarmers) {
             Card(
                 Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
@@ -212,7 +212,7 @@ private fun ApprovedFarmersListScreen(
             }
             !state.hasLoadedFarmers && state.listError != null -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Approved Farmers could not be loaded.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(state.listError, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Button(onClick = onRefresh) { Text("Retry") }
                 }
             }

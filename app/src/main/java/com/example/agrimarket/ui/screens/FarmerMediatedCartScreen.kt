@@ -109,21 +109,6 @@ fun FarmerMediatedCartScreen(
                                 }
                             }
                         }
-                        cartViewModel.message?.let { feedback ->
-                            item(key = "cart_feedback") {
-                                Card(
-                                    shape = RoundedCornerShape(16.dp),
-                                    colors = CardDefaults.cardColors(containerColor = Color(0xFFE7F4EA))
-                                ) {
-                                    Text(
-                                        feedback,
-                                        Modifier.fillMaxWidth().padding(14.dp),
-                                        color = Color(0xFF245D3D),
-                                        style = MaterialTheme.typography.bodyMedium
-                                    )
-                                }
-                            }
-                        }
                         items(sortedItems, key = { "product_" + it.product.id }) { item ->
                             val farmerId = item.product.sellerId
                             val contact = cartViewModel.farmerContacts[farmerId]

@@ -2,6 +2,8 @@ package com.example.agrimarket.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -17,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -36,6 +40,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -77,6 +82,7 @@ fun SupportInboxScreen(
     var showNewRequest by rememberSaveable { mutableStateOf(false) }
     var subject by rememberSaveable { mutableStateOf("") }
     var firstMessage by rememberSaveable { mutableStateOf("") }
+    var selectedAdminId by rememberSaveable { mutableStateOf("") }
     val visible = state.conversations.filter {
         !isAdmin || category == "all" || (category == "unread" && it.unreadCount > 0) || it.openedByRole == category
     }
@@ -122,7 +128,11 @@ fun SupportInboxScreen(
                             Text(stringResource(R.string.support_contact_title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Text(stringResource(R.string.support_contact_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Button(onClick = { showNewRequest = true }, shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.buttonColors(containerColor = SupportBlue)) {
+                        Button(onClick = {
+                            selectedAdminId = ""
+                            showNewRequest = true
+                            viewModel.loadSupportAdmins()
+                        }, shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.buttonColors(containerColor = SupportBlue)) {
                             Text(stringResource(R.string.support_contact_action))
                         }
                     }
@@ -130,8 +140,8 @@ fun SupportInboxScreen(
             }
 
             if (isAdmin) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    listOf("all" to R.string.common_all, "buyer" to R.string.admin_role_buyer, "farmer" to R.string.admin_role_farmer, "admin" to R.string.admin_role_admin).forEach { (value, label) ->
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    listOf("all" to R.string.common_all, "buyer" to R.string.admin_role_buyer, "farmer" to R.string.admin_role_farmer, "expert" to R.string.admin_role_expert, "admin" to R.string.admin_role_admin).forEach { (value, label) ->
                         FilterChip(selected = category == value, onClick = { category = value }, label = { Text(stringResource(label)) })
                     }
                 }
@@ -185,11 +195,46 @@ fun SupportInboxScreen(
         }
     }
 
+    val selectedAdmin = state.supportAdmins.firstOrNull { it.id == selectedAdminId }
     if (showNewRequest) AlertDialog(
         onDismissRequest = { if (!state.isSending) showNewRequest = false },
         title = { Text(stringResource(R.string.support_new_request_title), fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Choose which Admin should receive your request.", style = MaterialTheme.typography.bodyMedium)
+                when {
+                    state.isLoadingSupportAdmins -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = SupportBlue)
+                        Text("Loading active Admin accounts…", style = MaterialTheme.typography.bodySmall)
+                    }
+                    state.supportAdminsError != null -> {
+                        SupportErrorCard(state.supportAdminsError!!)
+                        OutlinedButton(onClick = viewModel::loadSupportAdmins, enabled = !state.isLoadingSupportAdmins) {
+                            Text(stringResource(R.string.common_retry))
+                        }
+                    }
+                    state.supportAdmins.isEmpty() -> {
+                        Text(
+                            "No active Admin accounts are available right now. Please try again later.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        OutlinedButton(onClick = viewModel::loadSupportAdmins, enabled = !state.isLoadingSupportAdmins) {
+                            Text(stringResource(R.string.common_retry))
+                        }
+                    }
+                    else -> state.supportAdmins.forEach { admin ->
+                        ContactRecipientCard(
+                            recipient = admin,
+                            selected = selectedAdminId == admin.id,
+                            onSelect = { selectedAdminId = admin.id },
+                            enabled = !state.isSending
+                        )
+                    }
+                }
                 OutlinedTextField(subject, { subject = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.support_subject)) }, singleLine = true, enabled = !state.isSending)
                 OutlinedTextField(firstMessage, { firstMessage = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.support_message)) }, minLines = 4, enabled = !state.isSending)
                 state.error?.let { SupportErrorCard(it) }
@@ -198,13 +243,40 @@ fun SupportInboxScreen(
         },
         confirmButton = {
             Button(
-                onClick = { viewModel.createConversation(subject, firstMessage) { id -> showNewRequest = false; subject = ""; firstMessage = ""; onOpenConversation(id) } },
-                enabled = !state.isSending && subject.isNotBlank() && firstMessage.isNotBlank(),
+                onClick = { viewModel.createConversation(subject, firstMessage, selectedAdminId) { id -> showNewRequest = false; subject = ""; firstMessage = ""; selectedAdminId = ""; onOpenConversation(id) } },
+                enabled = !state.isSending && selectedAdmin != null && subject.isNotBlank() && firstMessage.isNotBlank(),
                 colors = ButtonDefaults.buttonColors(containerColor = SupportBlue)
-            ) { if (state.isSending) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White) else Text(stringResource(R.string.support_send_request)) }
+            ) {
+                if (state.isSending) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
+                else Text(selectedAdmin?.let { "Send to ${it.displayName}" } ?: stringResource(R.string.support_send_request))
+            }
         },
         dismissButton = { TextButton(onClick = { showNewRequest = false }) { Text(stringResource(R.string.common_cancel)) } }
     )
+}
+
+@Composable
+private fun ContactRecipientCard(
+    recipient: com.example.agrimarket.data.remote.ContactRecipient,
+    selected: Boolean,
+    onSelect: () -> Unit,
+    enabled: Boolean
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onSelect),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow
+        )
+    ) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            RadioButton(selected = selected, onClick = onSelect, enabled = enabled)
+            Column(Modifier.weight(1f).padding(vertical = 9.dp)) {
+                Text(recipient.displayName.ifBlank { "Administrator" }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Text("SAMA administrator", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
 }
 
 @Composable
@@ -218,7 +290,7 @@ private fun SupportConversationCard(conversation: SupportConversation, isAdmin: 
                 Column(Modifier.weight(1f)) {
                     Text(conversation.subject, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        if (isAdmin) "${conversation.openedByName} · ${conversation.openedByRole.replaceFirstChar { it.uppercase() }}" else stringResource(R.string.support_from_admin),
+                        if (isAdmin) "${conversation.openedByName} · ${conversation.openedByRole.replaceFirstChar { it.uppercase() }}" else "To ${conversation.assignedAdminName.ifBlank { "Support team" }}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -327,6 +399,7 @@ private fun SupportRolePill(role: String) {
     val label = when (role.lowercase()) {
         "buyer" -> stringResource(R.string.admin_role_buyer)
         "farmer" -> stringResource(R.string.admin_role_farmer)
+        "expert" -> stringResource(R.string.admin_role_expert)
         "admin" -> stringResource(R.string.admin_role_admin)
         else -> stringResource(R.string.support_status_open)
     }

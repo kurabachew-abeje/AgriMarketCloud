@@ -2,6 +2,7 @@ package com.example.agrimarket.data.repository
 
 import com.example.agrimarket.data.remote.SupportConversation
 import com.example.agrimarket.data.remote.SupportMessage
+import com.example.agrimarket.data.remote.ContactRecipient
 import com.example.agrimarket.data.remote.supabase.supabaseClient
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.postgrest.from
@@ -13,12 +14,14 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.coroutines.CancellationException
 import java.time.Instant
 
 @Serializable
 private data class SupportConversationRecord(
     val id: String,
     @SerialName("opened_by") val openedBy: String,
+    @SerialName("assigned_admin_id") val assignedAdminId: String? = null,
     val subject: String,
     val status: String,
     @SerialName("updated_at") val updatedAt: String
@@ -42,6 +45,14 @@ private data class SupportProfileRecord(
 )
 
 @Serializable
+private data class SupportRecipientRecord(
+    @SerialName("admin_id") val id: String,
+    @SerialName("display_name") val displayName: String
+) {
+    fun toDomain() = ContactRecipient(id, displayName)
+}
+
+@Serializable
 private data class SupportMessageInsert(
     @SerialName("conversation_id") val conversationId: String,
     @SerialName("sender_id") val senderId: String,
@@ -53,6 +64,11 @@ private data class SupportReadUpdate(@SerialName("read_at") val readAt: String)
 
 /** The support inbox is separate from private buyer/farmer marketplace conversations. */
 class SupabaseSupportRepository {
+
+    suspend fun supportAdmins(): List<ContactRecipient> = supabaseClient.postgrest
+        .rpc(function = "list_support_admins")
+        .decodeList<SupportRecipientRecord>()
+        .map(SupportRecipientRecord::toDomain)
 
     suspend fun conversations(isAdmin: Boolean): List<SupportConversation> {
         val userId = currentUserId()
@@ -67,9 +83,19 @@ class SupabaseSupportRepository {
         if (records.isEmpty()) return emptyList()
 
         val profiles = if (isAdmin) {
+            val profileIds = (records.map { it.openedBy } + records.mapNotNull { it.assignedAdminId }).distinct()
             supabaseClient.from("profiles").select(Columns.raw("id, display_name, role")) {
-                filter { isIn("id", records.map { it.openedBy }.distinct()) }
+                filter { isIn("id", profileIds) }
             }.decodeList<SupportProfileRecord>().associateBy { it.id }
+        } else emptyMap()
+        val recipientsById = if (!isAdmin) {
+            try {
+                supportAdmins().associateBy { it.id }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                emptyMap()
+            }
         } else emptyMap()
 
         return records.map { record ->
@@ -95,7 +121,13 @@ class SupabaseSupportRepository {
                 status = record.status,
                 lastMessage = latest?.body.orEmpty(),
                 unreadCount = unread,
-                updatedAt = latest?.createdAt ?: record.updatedAt
+                updatedAt = latest?.createdAt ?: record.updatedAt,
+                assignedAdminId = record.assignedAdminId,
+                assignedAdminName = record.assignedAdminId?.let { assignedId ->
+                    profiles[assignedId]?.displayName?.ifBlank { null }
+                        ?: recipientsById[assignedId]?.displayName?.ifBlank { null }
+                        ?: "Assigned administrator"
+                }.orEmpty()
             )
         }
     }
@@ -137,19 +169,21 @@ class SupabaseSupportRepository {
         }
     }
 
-    suspend fun createConversation(subject: String, body: String, requestId: String): String {
+    suspend fun createConversation(subject: String, body: String, requestId: String, adminId: String): String {
         val cleanSubject = subject.trim()
         val cleanBody = body.trim()
         val cleanRequestId = requestId.trim()
         require(cleanSubject.isNotEmpty() && cleanSubject.length <= 120) { "Enter a subject of up to 120 characters." }
         require(cleanBody.isNotEmpty() && cleanBody.length <= 4000) { "Enter a message of up to 4,000 characters." }
         require(cleanRequestId.isNotEmpty()) { "A support request ID is required." }
+        require(adminId.isNotBlank()) { "Choose an administrator." }
         val result = supabaseClient.postgrest.rpc(
             function = "create_support_conversation",
             parameters = buildJsonObject {
                 put("p_subject", cleanSubject)
                 put("p_body", cleanBody)
                 put("p_request_id", cleanRequestId)
+                put("p_admin_id", adminId.trim())
             }
         )
         return result.decodeAs<String>()
