@@ -1232,18 +1232,11 @@ fun AdminScreen(
     val generalUsersState by generalUsersViewModel.uiState.collectAsState()
     var section by rememberSaveable { mutableStateOf("Tools") }
     var categorySearch by rememberSaveable { mutableStateOf("") }
-    var articleSearch by rememberSaveable { mutableStateOf("") }
     var productSearch by rememberSaveable { mutableStateOf("") }
     var editCategory by remember { mutableStateOf<com.example.agrimarket.data.remote.Category?>(null) }
     var showCategoryDialog by rememberSaveable { mutableStateOf(false) }
-    var editArticle by remember { mutableStateOf<AdvisoryArticle?>(null) }
-    var showArticleDialog by rememberSaveable { mutableStateOf(false) }
     var categoryToDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
-    var articleToDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
     val filteredCategories = state.categories.filter { it.name.contains(categorySearch, ignoreCase = true) }
-    val filteredArticles = state.advisories.filter {
-        it.title.contains(articleSearch, ignoreCase = true) || it.category.contains(articleSearch, ignoreCase = true)
-    }
     val publishedProducts = state.products.filter { it.status.equals("published", ignoreCase = true) }
     val filteredProducts = publishedProducts.filter {
         it.name.contains(productSearch, ignoreCase = true) || it.sellerName.contains(productSearch, ignoreCase = true)
@@ -1314,7 +1307,6 @@ fun AdminScreen(
                                 "Products" -> stringResource(R.string.admin_tools_products_title)
                                 "Orders" -> stringResource(R.string.orders_title)
                                 "Categories" -> stringResource(R.string.admin_tab_categories)
-                                "Advisory" -> stringResource(R.string.admin_tab_advisory)
                                 else -> stringResource(R.string.admin_navigation_tools)
                             },
                             style = MaterialTheme.typography.headlineSmall,
@@ -1453,52 +1445,6 @@ fun AdminScreen(
                         }
                     }
                 }
-                "Advisory" -> {
-                    item {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                            Column(Modifier.weight(1f)) {
-                                Text(stringResource(R.string.admin_tab_advisory), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Color(0xFF1E1E1E))
-                                Text(stringResource(R.string.admin_articles_count, state.advisories.size), style = MaterialTheme.typography.bodySmall, color = Color(0xFF666666))
-                            }
-                            Button(
-                                onClick = { editArticle = null; showArticleDialog = true },
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
-                            ) {
-                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(stringResource(R.string.admin_write_article))
-                            }
-                        }
-                    }
-                    item {
-                        OutlinedTextField(
-                            value = articleSearch,
-                            onValueChange = { articleSearch = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            placeholder = { Text(stringResource(R.string.admin_search_articles), color = Color(0xFFA0A0A0)) },
-                            singleLine = true,
-                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = Color(0xFF666666)) },
-                            shape = RoundedCornerShape(16.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-                                focusedContainerColor = MaterialTheme.colorScheme.surface,
-                                unfocusedContainerColor = MaterialTheme.colorScheme.surface
-                            )
-                        )
-                    }
-                    if (!state.isLoading && filteredArticles.isEmpty()) item {
-                        EmptyStateCard(stringResource(R.string.admin_no_articles_title), stringResource(R.string.admin_no_articles_hint), Icons.AutoMirrored.Filled.Article)
-                    }
-                    items(filteredArticles, key = { "article-${it.id}" }) { article ->
-                        AdminArticleCard(
-                            article = article,
-                            onEdit = { editArticle = article; showArticleDialog = true },
-                            onDelete = { articleToDeleteId = article.id }
-                        )
-                    }
-                }
             }
         }
     }
@@ -1507,10 +1453,6 @@ fun AdminScreen(
         CategoryEditorDialog(editCategory?.name.orEmpty(), editCategory?.description.orEmpty(),
             onDismiss = { showCategoryDialog = false },
             onSave = { name, description -> viewModel.saveCategory(editCategory?.id, name, description); showCategoryDialog = false })
-    }
-    if (showArticleDialog) {
-        ArticleEditorDialog(editArticle, onDismiss = { showArticleDialog = false },
-            onSave = { title, body, category -> viewModel.saveAdvisory(editArticle?.id, title, body, category); showArticleDialog = false })
     }
     categoryToDeleteId?.let { id ->
         val category = state.categories.firstOrNull { it.id == id }
@@ -1526,23 +1468,6 @@ fun AdminScreen(
                 ) { Text(stringResource(R.string.common_delete)) }
             },
             dismissButton = { TextButton(onClick = { categoryToDeleteId = null }, enabled = !state.isSaving) { Text(stringResource(R.string.common_cancel)) } },
-            shape = RoundedCornerShape(24.dp)
-        )
-    }
-    articleToDeleteId?.let { id ->
-        val article = state.advisories.firstOrNull { it.id == id }
-        if (article != null) AlertDialog(
-            onDismissRequest = { if (!state.isSaving) articleToDeleteId = null },
-            title = { Text("Delete advisory article?", fontWeight = FontWeight.Bold) },
-            text = { Text("‘${article.title}’ will be removed from the farmer advisory feed. This action cannot be undone.") },
-            confirmButton = {
-                Button(
-                    onClick = { viewModel.deleteAdvisory(id); articleToDeleteId = null },
-                    enabled = !state.isSaving,
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) { Text(stringResource(R.string.common_delete)) }
-            },
-            dismissButton = { TextButton(onClick = { articleToDeleteId = null }, enabled = !state.isSaving) { Text(stringResource(R.string.common_cancel)) } },
             shape = RoundedCornerShape(24.dp)
         )
     }
@@ -2118,26 +2043,15 @@ private fun AdminToolsLanding(
                 onClick = onOpenOrders
             )
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            AdminDashboardTile(
-                icon = Icons.Default.Category,
-                value = null,
-                title = "Categories",
-                subtitle = "Organize products for easy browsing",
-                modifier = Modifier.weight(1f),
-                onClick = { onOpenSection("Categories") },
-                showArrow = true
-            )
-            AdminDashboardTile(
-                icon = Icons.AutoMirrored.Filled.Article,
-                value = null,
-                title = "Advisory",
-                subtitle = "Create and manage farming guidance",
-                modifier = Modifier.weight(1f),
-                onClick = { onOpenSection("Advisory") },
-                showArrow = true
-            )
-        }
+        AdminDashboardTile(
+            icon = Icons.Default.Category,
+            value = null,
+            title = "Categories",
+            subtitle = "Organize products for easy browsing",
+            modifier = Modifier.fillMaxWidth(),
+            onClick = { onOpenSection("Categories") },
+            showArrow = true
+        )
     }
 }
 
@@ -2245,29 +2159,6 @@ private fun AdminBreakdownCard(title: String, rows: List<Pair<String, String>>) 
                             Text(value, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp), style = MaterialTheme.typography.labelMedium)
                         }
                     }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun AdminArticleCard(article: AdvisoryArticle, onEdit: () -> Unit, onDelete: () -> Unit) {
-    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.secondaryContainer) {
-                Text(article.category, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp), style = MaterialTheme.typography.labelMedium)
-            }
-            Text(article.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Text(article.body, maxLines = 3, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onEdit) {
-                    Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Text(stringResource(R.string.common_edit))
-                }
-                TextButton(onClick = onDelete) {
-                    Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
-                    Text(stringResource(R.string.common_delete), color = MaterialTheme.colorScheme.error)
                 }
             }
         }
@@ -2467,45 +2358,6 @@ private fun CategoryEditorDialog(nameValue: String, descriptionValue: String, on
                     Spacer(Modifier.width(8.dp))
                     Button(enabled = name.isNotBlank(), onClick = { onSave(name.trim(), description.trim()) }, shape = RoundedCornerShape(14.dp)) {
                         Text(stringResource(R.string.common_save))
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ArticleEditorDialog(article: AdvisoryArticle?, onDismiss: () -> Unit, onSave: (String, String, String) -> Unit) {
-    var title by remember(article?.id) { mutableStateOf(article?.title.orEmpty()) }
-    var body by remember(article?.id) { mutableStateOf(article?.body.orEmpty()) }
-    var category by remember(article?.id) { mutableStateOf(article?.category.orEmpty()) }
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Card(
-            Modifier.fillMaxWidth().padding(horizontal = 18.dp).heightIn(max = 700.dp),
-            shape = RoundedCornerShape(28.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            elevation = CardDefaults.cardElevation(8.dp)
-        ) {
-            Column(Modifier.fillMaxWidth().padding(22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Surface(shape = RoundedCornerShape(15.dp), color = MaterialTheme.colorScheme.primaryContainer) {
-                        Icon(Icons.AutoMirrored.Filled.Article, null, Modifier.padding(12.dp), tint = MaterialTheme.colorScheme.primary)
-                    }
-                    Column {
-                        Text(stringResource(if (article == null) R.string.admin_write_article else R.string.article_editor_edit), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        Text(stringResource(R.string.admin_article_editor_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.common_title)) }, singleLine = true, shape = RoundedCornerShape(15.dp))
-                    OutlinedTextField(category, { category = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.common_category)) }, singleLine = true, shape = RoundedCornerShape(15.dp))
-                    OutlinedTextField(body, { body = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.common_article)) }, minLines = 6, shape = RoundedCornerShape(15.dp))
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) }
-                    Spacer(Modifier.width(8.dp))
-                    Button(enabled = title.isNotBlank() && category.isNotBlank() && body.isNotBlank(), onClick = { onSave(title.trim(), body.trim(), category.trim()) }, shape = RoundedCornerShape(14.dp)) {
-                        Icon(Icons.Default.Check, null, Modifier.size(17.dp)); Spacer(Modifier.width(6.dp)); Text(stringResource(R.string.common_publish))
                     }
                 }
             }

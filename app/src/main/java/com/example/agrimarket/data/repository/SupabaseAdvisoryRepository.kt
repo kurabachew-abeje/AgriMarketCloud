@@ -47,11 +47,13 @@ class SupabaseAdvisoryRepository {
         }
     }
 
-    suspend fun getManageableAdvisories(
+    suspend fun getMyAdvisories(
         search: String = "",
         category: String? = null
     ): List<AdvisoryArticle> {
         try {
+            val userId = supabaseClient.auth.currentUserOrNull()?.id
+                ?: throw IllegalStateException("Sign in to manage your advisory articles.")
             val cleanSearch = search.trim()
             val cleanCategory = category?.trim()
 
@@ -59,6 +61,7 @@ class SupabaseAdvisoryRepository {
                 .from("advisory_articles")
                 .select {
                     filter {
+                        eq("author_id", userId)
                         if (!cleanCategory.isNullOrBlank()) {
                             eq("category", cleanCategory)
                         }

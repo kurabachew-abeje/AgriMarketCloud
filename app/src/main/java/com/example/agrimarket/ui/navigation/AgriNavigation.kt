@@ -138,6 +138,7 @@ import com.example.agrimarket.ui.screens.onboarding.OnboardingScreen
 import com.example.agrimarket.ui.screens.onboarding.WelcomeLandingScreen
 import com.example.agrimarket.ui.screens.ExpertConsultationsScreen
 import com.example.agrimarket.ui.screens.ExpertDashboardScreen
+import com.example.agrimarket.ui.screens.ExpertAdvisoryManagementScreen
 import com.example.agrimarket.ui.screens.FarmerDashboardScreen
 import com.example.agrimarket.viewmodel.CommunicationViewModel
 import com.example.agrimarket.viewmodel.ManagementViewModel
@@ -480,6 +481,7 @@ fun AgriNavigation() {
                     destinations.forEach { destination ->
                         NavigationBarItem(
                             selected = currentRoute == destination.route ||
+                                (isExpert && currentRoute == "expertArticles" && destination.route == "advisory") ||
                                 (isAdmin && currentRoute == "adminInsights" && destination.route == "home") ||
                                 (isAdmin && currentRoute == "adminSettings" && destination.route == "adminSettings") ||
                                 (isAdmin && currentRoute == "orders" && destination.route == "admin"),
@@ -639,6 +641,7 @@ fun AgriNavigation() {
                         displayName = authState.displayName,
                         onOpenQuestions = { navController.navigate("expertConsultations") { launchSingleTop = true } },
                         onOpenAdvisory = { navController.navigate("advisory") { launchSingleTop = true } },
+                        onOpenArticleManagement = { navController.navigate("expertArticles") { launchSingleTop = true } },
                         viewModel = expertConsultationViewModel
                     )
                     isOtherRole -> AdvisoryFeedScreen()
@@ -661,6 +664,12 @@ fun AgriNavigation() {
                 if (authState.isAuthenticated && authState.isProfileVerified &&
                     authState.role.equals("expert", ignoreCase = true) && isOtherRole
                 ) ExpertConsultationsScreen(viewModel = expertConsultationViewModel)
+                else SignInRequired(onSignIn = { navController.navigate("auth") })
+            }
+            composable("expertArticles") {
+                if (authState.isAuthenticated && authState.isProfileVerified &&
+                    authState.role.equals("expert", ignoreCase = true) && isOtherRole
+                ) ExpertAdvisoryManagementScreen()
                 else SignInRequired(onSignIn = { navController.navigate("auth") })
             }
             composable("weather") {

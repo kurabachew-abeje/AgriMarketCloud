@@ -177,7 +177,6 @@ class ManagementViewModel(application: Application) : AndroidViewModel(applicati
                     Result.failure(exception)
                 }
             }
-            val advisories = async { runCatching { supabaseAdvisories.getManageableAdvisories() }.getOrDefault(emptyList()) }
             val loadedCategories = categories.await()
             val loadedUsers = users.await()
             val loadedProducts = products.await()
@@ -193,7 +192,6 @@ class ManagementViewModel(application: Application) : AndroidViewModel(applicati
                 products = loadedProducts,
                 orders = loadedOrders,
                 users = loadedUsers,
-                advisories = advisories.await(),
                 orderValueSummary = loadedOrderValue.getOrNull(),
                 orderValueError = orderValueError
             )
@@ -348,16 +346,6 @@ class ManagementViewModel(application: Application) : AndroidViewModel(applicati
     fun deleteCategory(id: String) = mutate(getApplication<Application>().getString(R.string.management_category_deleted)) {
         supabaseCategories.deleteCategory(id)
         _uiState.value = _uiState.value.copy(categories = supabaseCategories.getCategories())
-    }
-
-    fun saveAdvisory(id: String?, title: String, body: String, category: String) = mutate(getApplication<Application>().getString(R.string.management_article_saved)) {
-        supabaseAdvisories.saveAdvisory(id, title, body, category)
-        _uiState.value = _uiState.value.copy(advisories = supabaseAdvisories.getManageableAdvisories())
-    }
-
-    fun deleteAdvisory(id: String) = mutate(getApplication<Application>().getString(R.string.management_article_deleted)) {
-        supabaseAdvisories.deleteAdvisory(id)
-        _uiState.value = _uiState.value.copy(advisories = supabaseAdvisories.getManageableAdvisories())
     }
 
     fun createUser(request: CreateUserRequest) = mutate(getApplication<Application>().getString(R.string.management_user_created)) {

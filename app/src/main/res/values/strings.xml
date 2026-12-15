@@ -41,7 +41,6 @@
     <string name="admin_products_by_category">Products by category</string>
     <string name="admin_top_products">Top-selling produce</string>
     <string name="admin_add_category">Add category</string>
-    <string name="admin_write_article">Write article</string>
     <string name="common_edit">Edit</string>
     <string name="common_delete">Delete</string>
     <string name="common_save">Save</string>
@@ -84,7 +83,6 @@
     <string name="common_all">All</string>
     <string name="admin_tab_categories">Categories</string>
     <string name="admin_tab_users">Users</string>
-    <string name="admin_tab_advisory">Advisory</string>
     <string name="admin_navigation_overview">Home</string>
     <string name="admin_navigation_tools">Admin tools</string>
     <string name="admin_navigation_settings">Settings</string>
@@ -155,7 +153,6 @@
     <string name="admin_payment_review_detail">%1$d awaiting payment · %2$d legacy unverified</string>
     <string name="admin_see_insights">See insights</string>
     <string name="admin_insights_selected_period">Recorded in %1$s</string>
-    <string name="admin_tools_advisory_hint">Create and manage practical farming guidance.</string>
     <string name="admin_tools_scope_note">Tools reflect the actions currently supported by AgriMarket.</string>
     <string name="admin_farmer_name_unavailable">Farmer name unavailable</string>
     <string name="common_refresh">Refresh</string>
@@ -163,7 +160,6 @@
     <string name="admin_product_preview">Product preview</string>
     <string name="admin_product_preview_hint">Published marketplace listing · view only</string>
     <string name="admin_product_open_details">View product details</string>
-    <string name="admin_article_editor_hint">Share clear, practical guidance with the farming community.</string>
     <string name="admin_directory_title">Other administrators</string>
     <string name="admin_directory_count">%1$d other administrator accounts</string>
     <string name="admin_directory_loading">Loading administrator accounts…</string>
@@ -225,7 +221,6 @@
     <string name="screen_advisory_subtitle">Practical knowledge for better farming.</string>
     <string name="cart_price_per_unit">ETB %1$s / %2$s</string>
     <string name="cart_subtotal">Subtotal: ETB %1$s</string>
-    <string name="article_editor_edit">Edit advisory</string>
     <string name="product_price_label">Price</string>
     <string name="product_quantity_value">%1$s %2$s</string>
     <string name="product_photo_open_error">The selected photo could not be opened.</string>
@@ -268,11 +263,8 @@
     <string name="admin_metric_products">Published products</string>
     <string name="admin_metric_orders">Orders</string>
     <string name="admin_search_categories">Search categories</string>
-    <string name="admin_search_articles">Search advisory articles</string>
     <string name="admin_no_categories_title">No categories yet</string>
     <string name="admin_no_categories_hint">Create categories to help buyers browse the marketplace.</string>
-    <string name="admin_no_articles_title">No advisory articles yet</string>
-    <string name="admin_no_articles_hint">Publish practical farming guidance for buyers and farmers.</string>
     <string name="admin_user_active">Active</string>
     <string name="admin_user_inactive">Inactive</string>
     <string name="admin_role_buyer">Buyer</string>
@@ -289,7 +281,6 @@
     <string name="admin_loading">Loading your marketplace dashboard…</string>
     <string name="admin_category_help">Organize products so shoppers can browse them easily.</string>
     <string name="admin_category_no_description">No description provided.</string>
-    <string name="admin_articles_count">%1$d articles</string>
     <string name="admin_dashboard_hint">The marketplace summary will appear when dashboard data is available.</string>
     <string name="admin_no_breakdown_data">No activity to show yet.</string>
     <string name="weather_title">Weather for your farm plans</string>

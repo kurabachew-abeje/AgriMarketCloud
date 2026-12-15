@@ -68,6 +68,7 @@ fun ExpertDashboardScreen(
     displayName: String,
     onOpenQuestions: () -> Unit,
     onOpenAdvisory: () -> Unit,
+    onOpenArticleManagement: () -> Unit,
     viewModel: ExpertConsultationViewModel = viewModel()
 ) {
     val state by viewModel.state.collectAsState()
@@ -142,7 +143,15 @@ fun ExpertDashboardScreen(
                         Text("Published farming guidance", fontWeight = FontWeight.Bold, color = ExpertDarkGreen)
                         Text("Browse the advisory articles available to the community.", color = Color(0xFF69736B))
                     }
-                    TextButton(onClick = onOpenAdvisory) { Text("Read", color = ExpertGreen) }
+                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Button(
+                            onClick = onOpenArticleManagement,
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD5EB81), contentColor = ExpertDarkGreen)
+                        ) {
+                            Text("My articles", fontWeight = FontWeight.Bold)
+                        }
+                        TextButton(onClick = onOpenAdvisory) { Text("Read feed", color = ExpertGreen) }
+                    }
                 }
             }
         }
